@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest a player, operator or developer improvement.
+title: "[Feature] "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Give a concrete example without identifying players or servers.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What would a successful change look like?
+      description: Include the behavior you expect and how you would test it.
+    validations:
+      required: true
+  - type: textarea
+    id: limits
+    attributes:
+      label: Constraints and alternatives
+      description: Mention any Calcite API dependencies, performance concerns or privacy risks.

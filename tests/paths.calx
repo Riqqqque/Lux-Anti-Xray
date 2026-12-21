@@ -1,0 +1,91 @@
+import trail.{Cut, LIMIT, append_cut, count, direct, point}
+import evidence.{Correction, Review, consider, episode}
+
+fn sample(x: i32, z: i32, t: i64) -> Cut {
+    return Cut { tick: t, op: t + 1, x: x, y: -48, z: z, state: 47 }
+}
+
+fn route(t: i64, offset: i32 = 0) -> List<i64> {
+    var path = List<i64>()
+    for z in 0..3 { append_cut(mut path, sample(12 + offset, z, t + i64(z) * 5)) }
+    for x in 13..16 { append_cut(mut path, sample(x + offset, 2, t + i64(x - 10) * 5)) }
+    for z in 3..6 { append_cut(mut path, sample(15 + offset, z, t + 35 + i64(z - 3) * 5)) }
+    return path
+}
+
+fn fake(t: i64, group: i64, offset: i32 = 0) -> Correction {
+    return Correction { group: group, cause: t + 26, target: sample(20 + offset, 2, 0), sent: t - 1, changed: t + 25,
+        sparse: true, ground_only: true, direct_actor: true, changed_on_wire: true, continuous: true, isolated: true }
+}
+
+fn main() {
+    assert(direct(7, 7, false))
+    assert(not direct(7, 7, true) and not direct(7, 3, false) and not direct(0, 0, false))
+    var trail_data = List<i64>()
+    for x in 0..256 {
+        let c = sample(x, 0, i64(x))
+        append_cut(mut trail_data, c)
+        append_cut(mut trail_data, c)
+        let n = count(trail_data)
+        assert(n == (usize.wrap(x) + 1).min(LIMIT))
+        for j in 0..n {
+            let p = point(trail_data, j)
+            assert(p.x == x + 1 - i32.wrap(n - j) and p.y == -48 and p.state == 47 and p.op == i64(p.x) + 1)
+        }
+    }
+    append_cut(mut trail_data, sample(256, 0, 400))
+    assert(count(trail_data) == 1)
+    append_cut(mut trail_data, sample(0, 0, 405))
+    assert(count(trail_data) == 1)
+    append_cut(mut trail_data, sample(1, 0, 30))
+    assert(count(trail_data) == 1)
+    let path = route(100)
+    assert(episode(path, fake(100, 1)))
+    for flags in 0..64 {
+        var c = fake(100, 1)
+        c.sparse = flags & 1 != 0
+        c.ground_only = flags & 2 != 0
+        c.direct_actor = flags & 4 != 0
+        c.changed_on_wire = flags & 8 != 0
+        c.continuous = flags & 16 != 0
+        c.isolated = flags & 32 != 0
+        assert(episode(path, c) == (flags == 63))
+    }
+    var c = fake(100, 1)
+    c.sent = 100
+    assert(not episode(path, c))
+    c = fake(100, 1)
+    c.cause += 1
+    assert(not episode(path, c))
+    c = fake(100, 1)
+    c.changed += 1
+    assert(not episode(path, c))
+    assert(not episode(path[..36], fake(100, 1)))
+    var straight = List<i64>()
+    for x in 10..19 { append_cut(mut straight, sample(x, 2, 100 + i64(x - 10) * 5)) }
+    assert(not episode(straight, fake(100, 1)))
+    // Cross a chunk boundary, then keep mining toward the vanished fake.
+    var through = path[..36].copy()
+    for x in 16..19 { append_cut(mut through, sample(x, 2, 140 + i64(x))) }
+    assert(not episode(through, fake(100, 1)))
+    var straight_then_turn = List<i64>()
+    for x in 10..16 { append_cut(mut straight_then_turn, sample(x, 2, 100 + i64(x - 10) * 5)) }
+    for z in 3..6 { append_cut(mut straight_then_turn, sample(15, z, 140 + i64(z))) }
+    assert(not episode(straight_then_turn, fake(100, 1)))
+    var stale = path[..36].copy()
+    for z in 3..6 { append_cut(mut stale, sample(15, z, 215 + i64(z) * 3)) }
+    assert(not episode(stale, fake(100, 1)))
+    var invalid: List<i64> = [1, 2]
+    append_cut(mut invalid, sample(-1, 0, 30))
+    assert(count(invalid) == 1 and point(invalid, 0).x == -1)
+    var review = Review()
+    assert(not consider(mut review, path, fake(100, 1)))
+    assert(not consider(mut review, route(175), fake(175, 2)))
+    assert(not consider(mut review, route(200, 20), fake(200, 1, 20)))
+    assert(not consider(mut review, route(300, 20), fake(300, 2, 20)))
+    assert(consider(mut review, route(400, 40), fake(400, 3, 40)))
+    assert(not consider(mut review, route(500, 60), fake(500, 4, 60)))
+    assert(not consider(mut review, route(7000), fake(7000, 5)))
+    assert(review.groups.len() == 1)
+    println("PASS: trail bounds and resets, 64 evidence combinations, path controls, review threshold and expiry")
+}

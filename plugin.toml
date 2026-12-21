@@ -1,0 +1,5 @@
+id = "lux_antixray"
+name = "Lux Anti-X-ray"
+version = "0.1.0"
+api_version = "1.5"
+capabilities = ["events", "persistence", "mine_as_player"]

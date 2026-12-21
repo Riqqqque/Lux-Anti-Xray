@@ -1,0 +1,54 @@
+module trail
+
+// One short trail per online player. Each sample retains the operation so a
+// later visibility correction can be linked to the exact direct harvest.
+pub const LIMIT: usize = 24
+const WIDTH: usize = 6
+
+pub struct Cut {
+    pub tick: i64
+    pub op: i64
+    pub x: i32
+    pub y: i32
+    pub z: i32
+    pub state: u32 = 0
+}
+
+pub fn direct(op: i64, origin: i64, secondary: bool) -> bool {
+    return op > 0 and op == origin and not secondary
+}
+
+pub fn point(data: List<i64>, index: usize) -> Cut {
+    let i = index * WIDTH
+    return Cut { tick: data[i], op: data[i + 1], x: i32.wrap(data[i + 2]), y: i32.wrap(data[i + 3]), z: i32.wrap(data[i + 4]), state: u32.wrap(data[i + 5]) }
+}
+
+pub fn count(data: List<i64>) -> usize {
+    return data.len() / WIDTH
+}
+
+pub fn distance(a: Cut, b: Cut) -> i64 {
+    return (i64(a.x) - i64(b.x)).abs() + (i64(a.y) - i64(b.y)).abs() + (i64(a.z) - i64(b.z)).abs()
+}
+
+pub fn append_cut(data: mut List<i64>, c: Cut) {
+    if data.len() % WIDTH != 0 or count(data) > LIMIT { data.clear() }
+    let n = count(data)
+    if n > 0 {
+        let last = point(data, n - 1)
+        if c.tick < last.tick or c.tick - last.tick > 100 or distance(last, c) > 3 {
+            data.clear()
+        } else if last.op == c.op {
+            return
+        }
+    }
+    if count(data) == LIMIT {
+        data = data[WIDTH..].copy()
+    }
+    data.push(c.tick)
+    data.push(c.op)
+    data.push(i64(c.x))
+    data.push(i64(c.y))
+    data.push(i64(c.z))
+    data.push(i64(c.state))
+}

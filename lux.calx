@@ -1,0 +1,59 @@
+import calcite.{AbiError, BlockPos, RegionCtx}
+import calcite.attrs.{Owner, Priority, on, plugin, session}
+import calcite.kit.{Event}
+import trail.{Cut, append_cut, direct}
+
+@plugin(id: "lux_antixray", name: "Lux Anti-X-ray", version: "0.1.0")
+pub struct Lux {
+    trail: History
+    mined: Mined
+    quit: Quit
+    adopted: Adopted
+    moved: Moved
+    teleported: Teleported
+    respawned: Respawned
+}
+
+@session(per: Owner.Player)
+pub struct History {
+    pub world: u64 = 0
+    pub cuts: List<i64> = []
+}
+
+// The stock event says what was harvested. It cannot establish that any
+// particular decoy was sent. Never infer decoy evidence from this event.
+@on("player_mined", priority: Priority.Observe)
+pub fn mined(ctx: RegionCtx, e: Event) ! AbiError {
+    let op = e.get<i64>("op") else return
+    let origin = e.get<i64>("origin") else return
+    let secondary = e.get<bool>("secondary") else return
+    if not direct(op, origin, secondary) { return }
+    let player = e.player("player") else return
+    let world = e.get<u64>("world") else return
+    let pos = e.get<BlockPos>("pos") else return
+    let state = e.get<u32>("state") else return
+    var history = try History.of(ctx, player)
+    if history.world != world { history = History { world: world } }
+    append_cut(mut history.cuts, Cut { tick: try ctx.server_tick(), op: op, x: pos.x, y: pos.y, z: pos.z, state: state })
+    try history.put(ctx, player)
+}
+
+fn reset(ctx: RegionCtx, e: Event) ! AbiError {
+    let p = e.player("player") else return
+    try History.clear(ctx, p)
+}
+
+@on("player_quit")
+pub fn quit(ctx: RegionCtx, e: Event) ! AbiError { try reset(ctx, e) }
+
+@on("hot_restart_adopt")
+pub fn adopted(ctx: RegionCtx, e: Event) ! AbiError { try reset(ctx, e) }
+
+@on("player_change_world")
+pub fn moved(ctx: RegionCtx, e: Event) ! AbiError { try reset(ctx, e) }
+
+@on("player_teleport", priority: Priority.Observe)
+pub fn teleported(ctx: RegionCtx, e: Event) ! AbiError { try reset(ctx, e) }
+
+@on("player_respawn")
+pub fn respawned(ctx: RegionCtx, e: Event) ! AbiError { try reset(ctx, e) }

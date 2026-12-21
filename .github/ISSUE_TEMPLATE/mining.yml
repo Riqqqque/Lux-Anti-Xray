@@ -1,0 +1,37 @@
+name: Mining pattern
+description: Suggest a test for a missed pattern or a potential false alert.
+title: "[Detection] "
+body:
+  - type: markdown
+    attributes:
+      value: The preview evaluates simulated corrections only. Provide a fictional example with relative positions and timings. Do not name or accuse a player.
+  - type: dropdown
+    id: source
+    attributes:
+      label: Where did the example come from?
+      options:
+        - Synthetic test
+        - Observation of ordinary mining
+        - Proposed scenario
+    validations:
+      required: true
+  - type: textarea
+    id: route
+    attributes:
+      label: Mining route
+      description: Include relative steps, ticks, mining method, tools and any secondary breaks.
+    validations:
+      required: true
+  - type: textarea
+    id: visibility
+    attributes:
+      label: What was known about the blocks sent to the player?
+      description: Describe the settings, corrections, nearby miners and missing evidence. Unknown is a valid answer.
+    validations:
+      required: true
+  - type: textarea
+    id: expectation
+    attributes:
+      label: What should the detector do and why?
+    validations:
+      required: true

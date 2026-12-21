@@ -1,0 +1,28 @@
+name: Bug report
+description: Report a build, loading or mining history problem.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: Share only a short, redacted example. Leave out player names, private addresses, credentials and world files.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Include Lux, Calcite, Java protocol, operating system and Calx if building.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include any other mining plugins or capability changes involved.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and actual results
+      description: Include the smallest relevant error message or test output.
+    validations:
+      required: true

@@ -1,0 +1,90 @@
+module evidence
+
+import trail.{Cut, count, point, distance}
+
+// Normalized input for one player, world and uninterrupted stream. Unknown
+// fields default to exclusion. A sent replacement is not proof of perception.
+pub struct Correction {
+    pub group: i64
+    pub cause: i64
+    pub target: Cut
+    pub sent: i64
+    pub changed: i64
+    pub sparse: bool = false
+    pub ground_only: bool = false
+    pub direct_actor: bool = false
+    pub changed_on_wire: bool = false
+    pub continuous: bool = false
+    pub isolated: bool = false
+}
+
+// A straight tunnel can remove a fake six blocks away. Require a change
+// of course before approach and sustained mining away after correction.
+pub fn episode(path: List<i64>, c: Correction) -> bool {
+    if not c.sparse or not c.ground_only or not c.direct_actor or not c.changed_on_wire or not c.continuous or not c.isolated { return false }
+    if c.group == 0 or c.cause <= 0 or c.sent < 0 or c.changed <= c.sent { return false }
+    let n = count(path)
+    if n < 9 { return false }
+    for i in 5..n {
+        let pivot = point(path, i)
+        if pivot.op != c.cause { continue }
+        if pivot.tick > c.changed or c.changed - pivot.tick > 1 { return false }
+        let start = point(path, i - 5)
+        let turn = point(path, i - 3)
+        if start.tick <= c.sent or pivot.tick - start.tick > 100 { return false }
+        let dx = i64(turn.x) - i64(start.x)
+        let dz = i64(turn.z) - i64(start.z)
+        let ax = i64(pivot.x) - i64(turn.x)
+        let az = i64(pivot.z) - i64(turn.z)
+        if dx.abs() + dz.abs() < 2 or ax.abs() + az.abs() < 3 { return false }
+        if dx * ax + dz * az > 0 { return false }
+        let at_turn = distance(turn, c.target)
+        let nearest = distance(pivot, c.target)
+        if nearest < 4 or nearest > 6 or at_turn - nearest < 3 { return false }
+        for j in (i - 2)..=i {
+            if distance(point(path, j), c.target) >= distance(point(path, j - 1), c.target) { return false }
+        }
+        var steps = 0
+        var previous = nearest
+        for j in (i + 1)..n {
+            let sample = point(path, j)
+            let d = distance(sample, c.target)
+            if sample.tick - c.changed > 100 or d < previous { return false }
+            if d > previous and sample.tick - c.changed >= 10 { steps += 1 }
+            previous = d
+            if steps >= 3 { return true }
+        }
+        return false
+    }
+    return false
+}
+
+pub struct Review {
+    pub groups: List<i64> = []
+    pub causes: List<i64> = []
+    pub times: List<i64> = []
+    pub sites: List<Cut> = []
+}
+
+// A rolling three-episode review threshold. Emit only on crossing, never
+// punish. The caller starts a fresh review on a session or world change.
+pub fn consider(review: mut Review, path: List<i64>, c: Correction) -> bool {
+    if not episode(path, c) { return false }
+    let n = review.times.len()
+    if n > 0 and c.changed <= review.times[n - 1] { return false }
+    while not review.times.is_empty() and c.changed - review.times[0] > 6000 {
+        _ = review.times.remove(0)
+        _ = review.groups.remove(0)
+        _ = review.causes.remove(0)
+        _ = review.sites.remove(0)
+    }
+    for i in 0..review.groups.len() {
+        if review.groups[i] == c.group or review.causes[i] == c.cause or distance(review.sites[i], c.target) < 12 { return false }
+    }
+    if review.groups.len() >= 3 { return false }
+    review.groups.push(c.group)
+    review.causes.push(c.cause)
+    review.times.push(c.changed)
+    review.sites.push(c.target)
+    return review.groups.len() == 3
+}
