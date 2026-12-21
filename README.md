@@ -13,6 +13,10 @@ The planned plugin will use Calcite’s realistic fake veins and cave raycasting
 
 The [full roadmap](ROADMAP.md) covers suspicion profiles, private path replay, the administration menu, adaptive protection, performance testing and the server changes each feature needs. Normal world generation stays unchanged. Staff retain responsibility for moderation.
 
+## Lux 0.3.0 observer preview
+
+[Lux 0.3.0](observer/README.md) adds a staff menu, recent mining reports, decoy evidence, staff-only trail markers and a short strict raycasting control. **You cannot run it on a public Calcite build.** It needs server hooks from a private development build that has not been released. The source is here for review and early feedback. The rest of this page describes 0.1.0, which builds against stock Calcite.
+
 ## What the observer does
 
 When a survival player harvests a block, Lux records the block position, original state, server tick and operation ID. It keeps up to **24 direct harvests** for that player in the current world. Secondary breaks requested by plugins such as VeinMiner do not extend the trail.
@@ -65,7 +69,7 @@ These checks cover compilation and synthetic paths. They do not exercise server 
 Use a disposable server with the matching Calcite revision and its WebAssembly runtime. This procedure is intended for integration testing and has not yet been verified in a live session.
 
 1. Stop the test server normally. Keep a copy of its plugin configuration.
-2. Copy the complete `build/lux_antixray` folder into `plugins/`. Keep only one copy of the plugin ID.
+2. From `build/`, run the matching server executable with `--pack-plugin lux_antixray` and copy the resulting `lux_antixray.calcite` into `plugins/`. Keep only one copy of the plugin ID.
 3. Review the capability below. Merge it into `plugins/capabilities.toml` only if you accept the grant. Preserve existing sections and grants.
 4. Start the server. Check its console for missing capabilities, duplicate plugin IDs and load failures. Use an ordinary survival account to test mining. Expect no chat output.
 
@@ -76,7 +80,7 @@ grant = ["mine_as_player"]
 
 The [pinned API](https://github.com/ellipog/calcite/blob/39039facc6f4dc9e79e1ac3e01abc231efdebb88/docs/plugins/api/events.md#player_mined) requires this explicit grant for the mining event. It also permits requesting additional breaks. Lux only observes harvests. The manifest also requests `events` and `persistence` for event subscriptions and session storage. No native trust setting is required.
 
-To remove Lux, stop the server, remove its plugin folder and its grant, then start the server again. Leave the world and other plugins’ data in place.
+To remove Lux, stop the server, remove its plugin archive and its grant, then start the server again. Leave the world and other plugins’ data in place.
 
 ## Troubleshooting
 

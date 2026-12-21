@@ -1,0 +1,180 @@
+module history
+
+import std.nbt.{Tag}
+import trail.{Cut, LIMIT, distance}
+import evidence.{Correction, episode}
+
+// Corrections waiting for later breaks. Each needs three, so few can overlap.
+const WAITING: usize = 8
+
+// One immutable host snapshot, reduced on demand. Never join rows across
+// a missing interval or assume a nearby block change belongs to this miner.
+pub struct Snapshot {
+    pub seq: i64 = 0
+    pub tick: i64 = 0
+    pub partial: bool = false
+    pub mined: i32 = 0
+    pub secondary: i32 = 0
+    pub excluded: i32 = 0
+    pub starts: i32 = 0
+    pub aborts: i32 = 0
+    pub restored: i32 = 0
+    pub corrections: i32 = 0
+    // Every sparse correction lands in exactly one of these three.
+    pub linked: i32 = 0
+    pub other: i32 = 0
+    pub unknown: i32 = 0
+    // Nearby changes without a remembered earlier image. Evidence is
+    // impossible for these, so they measure what the history cannot show.
+    pub unseen: i32 = 0
+    // The earlier block is known, but the host never said if it was fake.
+    pub unsorted: i32 = 0
+    pub patterns: i32 = 0
+    waiting: List<Correction> = []
+    solved: List<i64> = []
+    pub path: List<Cut> = []
+}
+
+fn changed(prior: Tag, current: Tag, tick: i64) -> bool {
+    let Tag.Compound(old) = prior else return false
+    let Tag.Compound(now) = current else return false
+    let Tag.Int(a) = old.find("state") else return false
+    let Tag.Int(b) = now.find("state") else return false
+    let Tag.Long(before) = old.find("packet") else return false
+    let Tag.Long(after) = now.find("packet") else return false
+    let Tag.Long(first) = old.find("tick") else return false
+    let Tag.Long(last) = now.find("tick") else return false
+    return a >= 0 and b >= 0 and a != b and before > 0 and after > before and first >= 0 and last >= first and last <= tick
+}
+
+fn sparse(prior: Tag) -> bool {
+    let Tag.Compound(old) = prior else return false
+    let Tag.Long(group) = old.find("group") else return false
+    return group > 0 and (old.contains("kind") and old["kind"] == Tag.String("fake")) and (old.contains("mode") and old["mode"] == Tag.String("veins")) and (old.contains("underlay") and old["underlay"] == Tag.String("ground_only"))
+}
+
+fn whole(m: LinkedMap<String, Tag>, key: str) -> i64 {
+    let Tag.Long(n) = m.find(key) else return 0
+    return n
+}
+
+fn at(m: LinkedMap<String, Tag>, key: str, tick: i64, op: i64 = 0) -> Cut? {
+    let Tag.IntArray(p) = m.find(key) else return none
+    if p.len() != 3 { return none }
+    return some(Cut { tick: tick, op: op, x: p[0], y: p[1], z: p[2] })
+}
+
+// Sort one sparse correction by the host's exact cause. Only a direct dig by
+// this session, naming a retained survival break, can ever become a pattern.
+fn attribute(s: mut Snapshot, m: LinkedMap<String, Tag>, old: Tag, now: Tag, session: i64) {
+    let Tag.String(cause) = m.find("cause") else { s.unknown += 1; return }
+    if cause == "unknown" { s.unknown += 1; return }
+    if cause != "direct" { s.other += 1; return }
+    let Tag.Compound(before) = old else return
+    let Tag.Compound(after) = now else return
+    let when = whole(after, "tick")
+    let op = whole(m, "op")
+    let exact = session != 0 and whole(m, "actor") == session and (m.contains("secondary") and m["secondary"] == Tag.Byte(0)) and op == whole(m, "origin")
+    let source = at(m, "cause_pos", when, op)
+    let target = at(m, "pos", when)
+    var held = false
+    if let c = source {
+        for cut in s.path {
+            if distance(cut, c) == 0 and cut.tick <= when and when - cut.tick <= 1 and (cut.op == 0 or op == 0 or cut.op == op) { held = true }
+        }
+    }
+    if not exact or not held { s.unknown += 1; return }
+    s.linked += 1
+    let c = source else return
+    let t = target else return
+    let group = whole(before, "group")
+    if s.solved.contains(group) { return }
+    var alone = true
+    for i in 0..s.waiting.len() {
+        if s.waiting[i].group == group { return }
+        // One break that removes two veins gives no single place to approach.
+        if distance(s.waiting[i].cause, c) == 0 {
+            s.waiting[i].isolated = false
+            alone = false
+        }
+    }
+    if s.waiting.len() == WAITING { _ = s.waiting.remove(0) }
+    let kept = whole(before, "chunk_packet") == whole(after, "chunk_packet")
+    s.waiting.push(Correction { group: group, cause: c, target: t, sent: whole(before, "tick"), changed: when,
+        sparse: true, ground_only: true, direct_actor: true, changed_on_wire: true, continuous: kept, isolated: alone })
+}
+
+fn settle(s: mut Snapshot) {
+    var left = List<Correction>()
+    for c in s.waiting {
+        if episode(s.path, c) {
+            s.patterns += 1
+            s.solved.push(c.group)
+        } else { left.push(c) }
+    }
+    s.waiting = left
+}
+
+pub fn consume(s: mut Snapshot, row: Tag, pause_ticks: i64 = 100, step: i64 = 3, session: i64 = 0) -> bool {
+    let Tag.Compound(m) = row else return false
+    let Tag.Long(seq) = m.find("seq") else return false
+    let Tag.Long(tick) = m.find("tick") else return false
+    let Tag.String(kind) = m.find("type") else return false
+    if seq <= s.seq or tick < s.tick { return false }
+    if seq - s.seq != 1 or kind == "invalidated" { s = Snapshot { partial: true } }
+    s.seq = seq
+    s.tick = tick
+    if kind == "invalidated" { return true }
+    let Tag.IntArray(pos) = m.find("pos") else return false
+    if pos.len() != 3 { return false }
+    if kind == "update" {
+        let old = m.find("prior") else return false
+        let now = m.find("current") else return false
+        let Tag.Compound(image) = now else return false
+        // The broken block itself always changes and says nothing here.
+        let itself = not s.path.is_empty() and distance(s.path[s.path.len() - 1], Cut { tick: tick, op: 0, x: pos[0], y: pos[1], z: pos[2] }) == 0
+        if let Tag.Compound(p) = old {
+            if not itself and not p.contains("state") { s.unseen += 1 }
+            if not itself and p.contains("state") and (p.contains("kind") and p["kind"] == Tag.String("unknown")) { s.unsorted += 1 }
+        }
+        if not changed(old, now, tick) { return true }
+        let Tag.String(next) = image.find("kind") else return false
+        if next == "real" and (m.contains("restored") and m["restored"] == Tag.Byte(1)) { s.restored += 1 }
+        if (next == "real" or next == "concealed") and sparse(old) {
+            s.corrections += 1
+            attribute(mut s, m, old, now, session)
+        }
+        return true
+    }
+    if kind == "start" { s.starts += 1; return true }
+    if kind == "abort" { s.aborts += 1; return true }
+    if kind == "stop" { return true }
+    if kind != "mined" { return false }
+    if (m.contains("secondary") and m["secondary"] == Tag.Byte(1)) { s.secondary += 1; return true }
+    if (not m.contains("secondary") or m["secondary"] != Tag.Byte(0)) or (not m.contains("gamemode") or m["gamemode"] != Tag.Int(0)) {
+        s.excluded += 1
+        s.path.clear()
+        s.waiting.clear()
+        return true
+    }
+    // Observation alone does not allocate operation IDs. Keep missing IDs
+    // as zero so a sample can never match a positive correction cause.
+    var op = 0i64
+    if let Tag.Long(id) = m.find("op") {
+        if id <= 0 or (not m.contains("origin") or m["origin"] != Tag.Long(id)) { return false }
+        op = id
+    } else if m.contains("origin") or m.contains("op") { return false }
+    let cut = Cut { tick: tick, op: op, x: pos[0], y: pos[1], z: pos[2] }
+    if not s.path.is_empty() {
+        let prev = s.path[s.path.len() - 1]
+        if tick - prev.tick > pause_ticks or distance(prev, cut) > step {
+            s.path.clear()
+            s.waiting.clear()
+        }
+    }
+    s.mined += 1
+    if s.path.len() == LIMIT { _ = s.path.remove(0) }
+    s.path.push(cut)
+    if not s.waiting.is_empty() { settle(mut s) }
+    return true
+}
