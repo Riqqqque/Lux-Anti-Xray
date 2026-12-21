@@ -5,7 +5,13 @@ A server-side Minecraft project for studying how players change course while min
 > **Developer preview · 0.1.0**
 > The current plugin records a short mining trail in memory. Decoy detection runs only in the test suite. This build offers no live X-ray protection, alerts or enforcement. For ore concealment today, use [Calcite’s built-in anti-X-ray settings](https://github.com/ellipog/calcite/blob/39039facc6f4dc9e79e1ac3e01abc231efdebb88/docs/guide/configuration.md#anti-xray).
 
-[Build and test](#build-and-test) · [Private server setup](#private-server-setup) · [Detection design](design/API-and-detection.md) · [Contribute](CONTRIBUTING.md)
+[Full roadmap](ROADMAP.md) · [Build and test](#build-and-test) · [Private server setup](#private-server-setup) · [Detection design](design/API-and-detection.md) · [Contribute](CONTRIBUTING.md)
+
+## Where Lux is headed
+
+The planned plugin will use Calcite’s realistic fake veins and cave raycasting to help staff investigate unusual mining routes. Lux will look for repeated approaches to disappearing decoys, account for ordinary mining methods and show the evidence behind each alert.
+
+The [full roadmap](ROADMAP.md) covers suspicion profiles, private path replay, the administration menu, adaptive protection, performance testing and the server changes each feature needs. Normal world generation stays unchanged. Staff retain responsibility for moderation.
 
 ## What the observer does
 
