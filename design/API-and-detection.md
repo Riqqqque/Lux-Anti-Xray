@@ -25,6 +25,27 @@ The server owns realistic fake veins, line-of-sight checks, block correction and
 3. Require three steps increasing the distance after a response allowance. Silence, quitting and a single lucky turn never qualify.
 4. Return a staff review signal after three independent episodes in 6,000 ticks. Ignore duplicate operations and groups, and targets less than 12 blocks apart by Manhattan distance. The ten-tick response floor, distances, time windows and threshold are experimental. Test high latency before adapting them. This signal cannot establish intent.
 
+## Decoy attribution in the 0.3.0 preview
+
+Observer 0.3.0 links a correction by its named cause position, the player session and a retained survival break. An ordinary dig has no operation ID, so an ID is compared only when both records carry one.
+
+The first private host rarely had the evidence. Over six automated runs it linked 2 of 48 decoys that vanished on the client. Live chunks are encoded after they are queued, and that host did not record them. It also sampled chunks only within 12 blocks of the player.
+
+The current private host, `mining-repairs-39039facc`, notes when each chunk was sent to each viewer. When a dig makes it repair a sparse vein, it records the replaced decoy, its vein and whether only ordinary ground lies beneath. If anything in between is uncertain, the record stays unknown.
+
+| Automated flat-world test | Result |
+| --- | --- |
+| Sites with a linked removal | 120 of 120 over 15 runs |
+| Target decoy named, in the 11 runs logged in detail | 88 of 88 sites |
+| Named decoys that matched the client's packets, same 11 runs | 320 of 320 |
+| Sites forming a full turn-away pattern | 80 of 120 |
+
+Where no pattern formed, the logged runs show the host had the evidence and the plugin's own rule rejected the route. A likely reason is that digging away past a side arm of the vein first looks like moving closer. This has not been traced.
+
+Two details affect tests. The host can refuse a dig, which leaves a start with no harvest. Superflat chunks that nobody has edited are sent without decoys, so repairs there stay unknown.
+
+These results measure attribution with automated clients, not cheating. Ordinary players, generated terrain and long sessions are untested. Lux does not accumulate suspicion.
+
 ## Next plugin stages
 
 - Compare direct discoveries with mining depth, terrain, tool effects, visible cave ore, branch mining, blast mining and plugin-assisted breaks. Count discoveries independently of Fortune drops. Leave uncertainty visible.

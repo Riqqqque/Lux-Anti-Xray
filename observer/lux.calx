@@ -1,0 +1,761 @@
+import defaults.{template}
+import std.toml.{Toml}
+import calcite.{LOG_LEVEL_INFO, LOG_LEVEL_ERROR, STATUS_BAD_ARGUMENT, STATUS_CONFLICT, AbiError, GlobalCtx, RegionCtx, Player, Inventory, Vec3, REGISTRY_PARTICLE_TYPE, REGISTRY_MENU, STATUS_OUT_OF_REGION, STATUS_MISSING_CAPABILITY}
+import calcite.attrs.{plugin, on, on_reload, permission, Access, Owner, session}
+import calcite.kit.{config_table, toml_str_at, toml_bool_at, toml_int_at, Event, Part, CommandInput, Text, read_mining_views, one_tag, tell, reply, to_bytes, arg_text, arg_spec, command_spec, is_command}
+import history.{Snapshot, consume}
+import std.nbt.{Tag}
+
+@plugin(id: "lux_antixray", name: "Lux Anti-X-ray", version: "0.3.0", api: "1.6")
+pub struct Lux {
+    rules: Rules
+    preferences: Preferences
+    started: Started
+    reloaded: Reloaded
+    inspect: Inspect
+    strict: Strict
+    command: StaffCommand
+    menu: Panel
+    click: Click
+    quit: Quit
+    move_world: MoveWorld
+    adopted: Adopted
+}
+
+@permission("lux_antixray.inspect", default: Access.Op)
+pub struct Inspect {}
+
+// Separate from reading reports, since this changes what a player is sent.
+@permission("lux_antixray.strict", default: Access.Op)
+pub struct Strict {}
+
+@session(per: Owner.Global)
+pub struct Rules {
+    pub display: String = "Anti-X-ray"
+    pub enabled: bool = false
+    pub partial: bool = false
+    pub points: i64 = 0
+    pub radius: i64 = 0
+    pub age: i64 = 0
+    pub pause: i64 = 0
+    pub step: i64 = 0
+    pub strict: bool = false
+    pub lease: i64 = 0
+}
+
+@session(per: Owner.Player)
+pub struct Preferences {
+    pub points: i64 = 0
+    pub radius: i64 = 0
+    pub age: i64 = 0
+}
+
+fn number(m: LinkedMap<String, Toml>, key: str, cap: i64) -> i64 ! String {
+    let n = try toml_int_at(m, key, 1, cap) else fail "Missing {key}"
+    return n
+}
+
+fn parse_rules(raw: String) -> Rules ! String {
+    let root = try config_table(raw)
+    for (key, _) in root {
+        if key != "display_name" and key != "trail" and key != "continuity" and key != "strict_rays" { fail "Unknown section or setting {key}" }
+    }
+    let display = try toml_str_at(root, "display_name") else fail "Missing display_name"
+    if display.trim().is_empty() or display.trim() != display or display.len() > 20 or display.contains("§") { fail "Use 1 to 20 bytes of plain text for display_name" }
+    for b in display.to_bytes() {
+        if b < 32 or b == 127 { fail "Use one line of plain text for display_name" }
+    }
+    let Toml.Table(t) = root.find("trail") else fail "Expected [trail]"
+    let Toml.Table(c) = root.find("continuity") else fail "Expected [continuity]"
+    for (key, _) in t {
+        if not [String("enabled"), "allow_partial", "max_points", "radius_blocks", "max_age_seconds"].contains(key) { fail "Unknown setting trail.{key}" }
+    }
+    for (key, _) in c {
+        if key != "max_pause_seconds" and key != "max_step_blocks" { fail "Unknown setting continuity.{key}" }
+    }
+    let Toml.Table(x) = root.find("strict_rays") else fail "Expected [strict_rays]"
+    for (key, _) in x {
+        if key != "enabled" and key != "seconds" { fail "Unknown setting strict_rays.{key}" }
+    }
+    let strict = try toml_bool_at(x, "enabled") else fail "Missing strict_rays.enabled"
+    let enabled = try toml_bool_at(t, "enabled") else fail "Missing trail.enabled"
+    let partial = try toml_bool_at(t, "allow_partial") else fail "Missing trail.allow_partial"
+    return Rules { display: display, enabled: enabled, partial: partial, points: try number(t, "max_points", 24), radius: try number(t, "radius_blocks", 32), age: try number(t, "max_age_seconds", 60), pause: try number(c, "max_pause_seconds", 30), step: try number(c, "max_step_blocks", 8), strict: strict, lease: try number(x, "seconds", 60) }
+}
+
+fn read_rules(ctx: GlobalCtx) -> Rules ! AbiError {
+    let raw = try ctx.config_read()
+    return match parse_rules(raw) {
+        ok(r) => r,
+        err(reason) => {
+            try ctx.log(LOG_LEVEL_ERROR, "Check config.toml. {reason}")
+            fail AbiError { code: STATUS_BAD_ARGUMENT }
+        },
+    }
+}
+
+fn activate(ctx: GlobalCtx) ! AbiError {
+    let r = try read_rules(ctx)
+    try r.put(ctx)
+    try ctx.log(LOG_LEVEL_INFO, "Lux settings loaded. Trail limit {r.points}, radius {r.radius}, age {r.age}s.")
+}
+
+@on("server_started")
+pub fn started(ctx: GlobalCtx, _e: Event) ! AbiError {
+    try activate(ctx)
+}
+
+@on_reload
+pub fn reloaded(ctx: GlobalCtx, _previous: String) ! AbiError {
+    try activate(ctx)
+}
+
+pub struct StaffCommand {}
+
+impl Part for StaffCommand {
+    fn part_load(ctx: GlobalCtx) ! AbiError {
+        try ctx.config_write_default(template())
+        // Reject invalid settings before Calcite swaps out the running instance.
+        _ = try read_rules(ctx)
+        let tail = arg_spec("tail", "greedy_string", LinkedMap<String, Tag>(), false)
+        _ = try ctx.command_register(command_spec(["lux"], [tail], 0, "lux_antixray.inspect", "region"))
+    }
+
+    fn part_call(token: u64, kind: u32, target: u64, data: List<u8>) -> i32? {
+        if not is_command(kind) { return none }
+        let ok(cmd) = CommandInput.read(data) else return none
+        let p = cmd.sender.player() else return none
+        let ctx = RegionCtx { token: token }
+        if let err(msg) = execute(ctx, cmd, p) {
+            if let err(e) = reply(ctx, msg, true) { return some(e.code) }
+        }
+        return some(0)
+    }
+}
+
+fn denied() -> Text {
+    return Text.parse("<red>You need permission to inspect mining activity.")
+}
+
+fn field(label: String, value: String) -> String {
+    let color = if value == "OFF" { "<red>" } else { "<green>" }
+    return "<aqua>{label}: {color}{Text.plain(value).markup}"
+}
+
+fn line(ctx: RegionCtx, p: Player, fields: List<String>) ! AbiError {
+    try tell(ctx, p, Text.parse(fields.join("<gray> | ")))
+}
+
+fn toggle(b: i8) -> String { return if b == 1 { String("ON") } else { String("OFF") } }
+
+struct Settings {
+    enabled: String
+    ray: String
+    decoys: String
+}
+
+fn settings(ctx: RegionCtx) -> Settings ! Text {
+    let unavailable = Text.parse("<red>Visibility settings are unavailable on this host.")
+    let ok(raw) = ctx.mining_visibility_settings() else fail Text.parse("<red>Check the mining_observer grant and the paired server build.")
+    let ok(Tag.Compound(m)) = one_tag(raw) else fail unavailable
+    if (not m.contains("version") or m["version"] != Tag.Int(1)) { fail unavailable }
+    let Tag.Byte(enabled) = m.find("enabled") else fail unavailable
+    let Tag.Byte(ray) = m.find("raycast") else fail unavailable
+    let Tag.String(mode) = m.find("decoys") else fail unavailable
+    let decoys = match mode {
+        "off" => String("OFF"),
+        "veins" => String("Veins"),
+        "full" => String("Full"),
+        _ => fail unavailable,
+    }
+    return Settings { enabled: toggle(enabled), ray: toggle(ray), decoys: decoys }
+}
+
+struct Stats {
+    tick: i64
+    chunks: i64
+    cells: i64
+    fakes: i64
+    rays: i64
+    cut: i64
+    dropped: i64
+    peak: i64
+    time: i64
+}
+
+fn stats(ctx: RegionCtx) -> Stats? {
+    let ok(raw) = ctx.mining_visibility_stats() else return none
+    let ok(Tag.Compound(m)) = one_tag(raw) else return none
+    if (not m.contains("version") or m["version"] != Tag.Int(1)) { return none }
+    let Tag.Long(tick) = m.find("tick") else return none
+    let Tag.Long(chunks) = m.find("chunks") else return none
+    let Tag.Long(cells) = m.find("cells") else return none
+    let Tag.Long(fakes) = m.find("fakes") else return none
+    let Tag.Long(rays) = m.find("lines") else return none
+    let Tag.Long(cut) = m.find("cut") else return none
+    let Tag.Long(dropped) = m.find("far_waited_dropped") else return none
+    let Tag.Long(peak) = m.find("terrain_bytes_peak") else return none
+    let Tag.Long(time) = m.find("xray_ns") else return none
+    return some(Stats { tick: tick, chunks: chunks, cells: cells, fakes: fakes, rays: rays, cut: cut, dropped: dropped, peak: peak, time: time })
+}
+
+fn read_snapshot(ctx: RegionCtx, target: Player, rules: Rules) -> Snapshot ! Text {
+    var s = Snapshot()
+    var world = 0u64
+    let bad = Text.parse("<red>Mining history changed or is incomplete. Try again.")
+    for i in 0..4 {
+        let page = match read_mining_views(ctx, target, s.seq) {
+            ok(value) => value,
+            err(e) => {
+                if e.code == STATUS_OUT_OF_REGION { fail Text.parse("<red>Move into the same region as this player.") }
+                if e.code == STATUS_MISSING_CAPABILITY { fail Text.parse("<red>The mining_observer grant is missing.") }
+                fail Text.parse("<red>Mining history is unavailable for this player.")
+            },
+        }
+        if page.world.raw == 0 or (i > 0 and world != page.world.raw) { fail bad }
+        world = page.world.raw
+        if page.gap { s = Snapshot { partial: true, seq: s.seq, tick: s.tick } }
+        for row in page.rows {
+            if not consume(mut s, row, rules.pause * 20, rules.step, i64.wrap(target.raw)) { fail bad }
+        }
+        if page.next != s.seq { fail bad }
+        if page.rows.len() < 32 { break }
+    }
+    return s
+}
+
+struct Rays {
+    supported: bool
+    active: bool
+    ours: bool
+    pending: bool
+    revision: i64
+    seconds: i64
+}
+
+// A lease belongs to one player's connection. Read it fresh before every
+// write, since another plugin, a timeout or a world change can move it on.
+fn read_rays(ctx: RegionCtx, target: Player) -> Rays ! Text {
+    let unavailable = Text.parse("<red>Strict rays are unavailable for this player.")
+    let raw = match ctx.player_visibility_profile(target) {
+        ok(value) => value,
+        err(e) => {
+            if e.code == STATUS_OUT_OF_REGION { fail Text.parse("<red>Move into the same region as this player.") }
+            if e.code == STATUS_MISSING_CAPABILITY { fail Text.parse("<red>The visibility_control grant is missing.") }
+            fail unavailable
+        },
+    }
+    let ok(Tag.Compound(m)) = one_tag(raw) else fail unavailable
+    let Tag.Long(revision) = m.find("revision") else fail unavailable
+    let Tag.Int(profile) = m.find("profile") else fail unavailable
+    let Tag.Int(left) = m.find("remaining") else fail unavailable
+    let Tag.Byte(ours) = m.find("own") else fail unavailable
+    let Tag.Byte(supported) = m.find("strict_supported") else fail unavailable
+    let Tag.Byte(pending) = m.find("pending") else fail unavailable
+    return Rays { supported: supported == 1, active: profile == 1, ours: ours == 1, pending: pending == 1, revision: revision, seconds: (i64(left) + 19) / 20 }
+}
+
+// Offer the control only where it can work. The viewer is always in region.
+fn can_tighten(ctx: RegionCtx, p: Player) -> bool ! AbiError {
+    if not (try Strict.check(ctx, p)) { return false }
+    let ok(_) = ctx.player_visibility_profile(p) else return false
+    return true
+}
+
+fn set_rays(ctx: RegionCtx, p: Player, target: Player, tighten: bool) ! Text {
+    if not (try Strict.check(ctx, p)) { fail Text.parse("<red>You need permission to change ray checks.") }
+    let r = try Rules.of(ctx)
+    if tighten and not r.strict { fail Text.parse("<red>Strict rays are disabled in the Lux config.") }
+    let now = try read_rays(ctx, target)
+    if tighten and not now.supported { fail Text.parse("<red>Strict rays need server raycasting and a player outside Spectator.") }
+    if now.active and not now.ours { fail Text.parse("<red>Another plugin controls this player's ray checks.") }
+    if not tighten and not now.active { fail Text.parse("<red>Strict rays are already off for this player.") }
+    if now.pending { fail Text.parse("<red>An earlier change is still settling. Try again.") }
+    let ticks = if tighten { i32.wrap(r.lease * 20) } else { 0i32 }
+    if let err(e) = ctx.player_set_visibility_profile(target, now.revision, if tighten { 1 } else { 0 }, ticks) {
+        if e.code == STATUS_CONFLICT { fail Text.parse("<red>The ray checks changed first. Try again.") }
+        fail Text.parse("<red>Calcite refused the change to this player's ray checks.")
+    }
+    let staff = try ctx.player_name(p)
+    let name = try ctx.player_name(target)
+    let what = if tighten { "requested strict rays for {r.lease} s on" } else { "released strict rays on" }
+    try ctx.log(LOG_LEVEL_INFO, "{staff} {what} {name}.")
+}
+
+fn rays_state(r: Rays) -> String {
+    if r.pending { return String("Settling") }
+    if not r.active { return String("OFF") }
+    return if r.ours { String("ON") } else { String("Other Plugin") }
+}
+
+// Zero inherits the current server limit, including after a reload.
+fn limit(value: i64, cap: i64) -> i64 {
+    return if value <= 0 { cap } else { value.min(cap) }
+}
+
+fn effective(r: Rules, pref: Preferences) -> Preferences {
+    return Preferences { points: limit(pref.points, r.points), radius: limit(pref.radius, r.radius), age: limit(pref.age, r.age) }
+}
+
+fn cycle(value: i64, cap: i64, choices: List<i64>, reverse: bool) -> i64 {
+    let current = limit(value, cap)
+    var prior = 0i64
+    for n in choices {
+        if n >= cap { break }
+        if reverse and n == current { return prior }
+        if not reverse and (current == cap or n > current) { return n }
+        prior = n
+    }
+    return if reverse { prior } else { 0i64 }
+}
+
+fn adjust(ctx: RegionCtx, p: Player, r: Rules, key: String, reverse: bool) ! AbiError {
+    var pref = try Preferences.of(ctx, p)
+    match key {
+        "points" => { pref.points = cycle(pref.points, r.points, [1i64, 4, 8, 12, 16, 20], reverse) },
+        "radius" => { pref.radius = cycle(pref.radius, r.radius, [1i64, 4, 8, 12, 16, 24], reverse) },
+        "age" => { pref.age = cycle(pref.age, r.age, [1i64, 5, 10, 15, 30, 45], reverse) },
+        "reset" => { pref = Preferences() },
+        _ => return,
+    }
+    try pref.put(ctx, p)
+}
+
+fn trail_for(ctx: RegionCtx, viewer: Player, target: Player) ! Text {
+    let r = try Rules.of(ctx)
+    if not r.enabled { fail Text.parse("<red>Trail markers are disabled in the Lux config.") }
+    let s = try read_snapshot(ctx, target, r)
+    if s.partial and not r.partial { fail Text.parse("<red>History is partial. Server limits block incomplete trails.") }
+    let display = effective(r, try Preferences.of(ctx, viewer))
+    if s.path.is_empty() { fail Text.parse("<red>No recent direct mining trail is available.") }
+    let here = try ctx.player_location(viewer)
+    let effect = try ctx.id_resolve(REGISTRY_PARTICLE_TYPE, "minecraft:end_rod")
+    let now = try ctx.server_tick()
+    var shown = 0i64
+    var fresh = false
+    var index = s.path.len()
+    while index > 0 and shown < display.points {
+        index -= 1
+        let cut = s.path[index]
+        if now < cut.tick or now - cut.tick > display.age * 20 { continue }
+        fresh = true
+        let point = Vec3 { x: f64(cut.x) + 0.5, y: f64(cut.y) + 0.5, z: f64(cut.z) + 0.5 }
+        let dx = point.x - here.x
+        let dy = point.y - here.y
+        let dz = point.z - here.z
+        if dx * dx + dy * dy + dz * dz > f64.nearest(display.radius * display.radius) { continue }
+        try ctx.player_particles(viewer, effect, point, Vec3 {}, 2, 0.0f32)
+        shown += 1
+    }
+    if not fresh { fail Text.parse("<red>No breaks fit your trail age limit ({display.age} s).") }
+    if shown == 0 {
+        let unit = if display.radius == 1 { "block" } else { "blocks" }
+        fail Text.parse("<red>No recent breaks fit your trail radius ({display.radius} {unit}).")
+    }
+    if s.partial { try line(ctx, viewer, [field("History", "Partial")]) }
+    try line(ctx, viewer, [field("Trail Points", "{shown}"), field("Audience", "Only You")])
+}
+
+fn span(text: String, color: String, suggested: String = "", bold: bool = false) -> Tag {
+    var m = LinkedMap<String, Tag>()
+    m.insert("text", Tag.String(text.copy()))
+    m.insert("color", Tag.String(color.copy()))
+    m.insert("italic", Tag.Byte(0))
+    if bold { m.insert("bold", Tag.Byte(1)) }
+    if not suggested.is_empty() {
+        var link = LinkedMap<String, Tag>()
+        link.insert("action", Tag.String("suggest_command"))
+        link.insert("command", Tag.String(suggested.copy()))
+        m.insert("click_event", Tag.Compound(link))
+    }
+    return Tag.Compound(m)
+}
+
+fn hint(ctx: RegionCtx, p: Player, label: String, command: String, player: bool) ! AbiError {
+    var m = LinkedMap<String, Tag>()
+    m.insert("text", Tag.String("{label}: "))
+    m.insert("color", Tag.String("aqua"))
+    let tail = if player { String(" <player>") } else { String() }
+    let input = if player { "{command} " } else { command.copy() }
+    m.insert("extra", Tag.List([span("{command}{tail}", "green", input)]))
+    try ctx.player_send(p, to_bytes(Tag.Compound(m)), false)
+}
+
+fn commands(ctx: RegionCtx, p: Player) ! AbiError {
+    try hint(ctx, p, "Status", "/lux", false)
+    try hint(ctx, p, "Staff Menu", "/lux menu", true)
+    try hint(ctx, p, "Counters", "/lux stats", false)
+    try hint(ctx, p, "Inspect", "/lux inspect", true)
+    try hint(ctx, p, "Trail", "/lux path", true)
+    try hint(ctx, p, "My Trail", "/lux trail", false)
+    if try can_tighten(ctx, p) { try hint(ctx, p, "Strict Rays", "/lux rays", true) }
+}
+
+fn execute(ctx: RegionCtx, cmd: CommandInput, p: Player) ! Text {
+    if not (try Inspect.check(ctx, p)) { fail denied() }
+    let tail = (try arg_text(cmd, "tail")) ?? String()
+    var args = List<String>()
+    for word in tail.split(" ") {
+        if not word.is_empty() { args.push(word.copy()) }
+        if args.len() > 3 { break }
+    }
+    if args.is_empty() {
+        let cfg = try settings(ctx)
+        let brand = Text.plain((try Rules.of(ctx)).display).markup
+        try line(ctx, p, ["<aqua>{brand}", field("Mode", "Observe")])
+        try line(ctx, p, [field("Hiding", cfg.enabled), field("Decoys", cfg.decoys), field("Raycasting", cfg.ray)])
+        try hint(ctx, p, "Commands", "/lux help", false)
+        return
+    }
+    let action = args[0].to_lower_root()
+    if action == "trail" and args.len() <= 2 {
+        let r = try Rules.of(ctx)
+        if args.len() == 2 { try adjust(ctx, p, r, args[1].to_lower_root(), false) }
+        let d = effective(r, try Preferences.of(ctx, p))
+        let mode = if r.enabled { String("ON") } else { String("OFF") }
+        try line(ctx, p, [field("Markers", mode), field("Points", "{d.points}"), field("Radius in Blocks", "{d.radius}"), field("Age", "{d.age} s")])
+        if r.points > 1 { try hint(ctx, p, "Cycle Points", "/lux trail points", false) }
+        if r.radius > 1 { try hint(ctx, p, "Cycle Radius", "/lux trail radius", false) }
+        if r.age > 1 { try hint(ctx, p, "Cycle Age", "/lux trail age", false) }
+        try hint(ctx, p, "Use Server Defaults", "/lux trail reset", false)
+        return
+    }
+    if action == "stats" and args.len() == 1 {
+        let m = stats(ctx) else fail Text.parse("<red>No visibility sample is available yet.")
+        try line(ctx, p, [field("Sample Tick", "{m.tick}"), field("Chunks", "{m.chunks}"), field("Far Drops", "{m.dropped}")])
+        try line(ctx, p, [field("Total X-Ray Time", "{m.time} ns"), field("Peak Terrain", "{m.peak} B")])
+        return
+    }
+    if action == "rays" and args.len() <= 3 {
+        let chosen = if args.len() > 1 { args[1].copy() } else { try ctx.player_name(p) }
+        let ok(target) = ctx.player_by_name(chosen) else fail Text.parse("<red>That player is unavailable.")
+        if args.len() == 3 {
+            let tighten = match args[2].to_lower_root() { "on" => true, "off" => false, _ => { try commands(ctx, p); return } }
+            try set_rays(ctx, p, target, tighten)
+            try line(ctx, p, [field("Player", try ctx.player_name(target)), field("Strict Rays", if tighten { "Requested" } else { "Release Requested" })])
+            return
+        }
+        let now = try read_rays(ctx, target)
+        let name = try ctx.player_name(target)
+        try line(ctx, p, [field("Player", name.copy()), field("Strict Rays", rays_state(now)), field("Remaining", "{now.seconds} s")])
+        if try Strict.check(ctx, p) {
+            try hint(ctx, p, "Tighten", "/lux rays {name} on", false)
+            try hint(ctx, p, "Release", "/lux rays {name} off", false)
+        }
+        return
+    }
+    if action == "help" or args.len() > 2 or (args.len() == 2 and action != "path" and action != "inspect" and action != "menu") {
+        try commands(ctx, p)
+        return
+    }
+    let named = args.len() == 2 or (action != "inspect" and action != "path" and action != "menu")
+    let name = if named { args[args.len() - 1].copy() } else { try ctx.player_name(p) }
+    let ok(target) = ctx.player_by_name(name.copy()) else fail Text.parse("<red>That player is unavailable.")
+    if action == "menu" { try open_panel(ctx, p, target); return }
+    if action == "path" { try trail_for(ctx, p, target); return }
+    let s = try read_snapshot(ctx, target, try Rules.of(ctx))
+    let status = if s.partial { String("Partial") } else { String("Recent") }
+    try line(ctx, p, [field("Player", try ctx.player_name(target)), field("Mined", "{s.mined}"), field("History", status)])
+    try line(ctx, p, [field("Starts", "{s.starts}"), field("Aborts", "{s.aborts}"), field("Secondary", "{s.secondary}"), field("Excluded", "{s.excluded}")])
+    try line(ctx, p, [field("Sparse Corrections", "{s.corrections}"), field("Restored", "{s.restored}"), field("Scoring", "OFF")])
+    try line(ctx, p, [field("Linked", "{s.linked}"), field("Other Cause", "{s.other}"), field("Unknown", "{s.unknown}"), field("No Record", "{s.unseen}"), field("Unsorted", "{s.unsorted}")])
+    try line(ctx, p, [field("Turn-Away Patterns", "{s.patterns}"), field("Coverage", coverage(s))])
+}
+
+// An empty result has two very different meanings. Never let missing
+// history read as a clean player.
+fn coverage(s: Snapshot) -> String {
+    if s.linked > 0 { return String("Some Evidence") }
+    return String("Not Enough Data")
+}
+
+@session(per: Owner.Player)
+pub struct Panel {
+    pub id: i64 = 0
+    pub world: u64 = 0
+    pub target: u64 = 0
+    pub page: i32 = 0
+}
+
+fn slot_item(ctx: RegionCtx, view: Inventory, slot: u32, icon: String, name: String = "", lines: List<Tag> = []) ! AbiError {
+    var components = LinkedMap<String, Tag>()
+    if name.is_empty() {
+        var hidden = LinkedMap<String, Tag>()
+        hidden.insert("hide_tooltip", Tag.Byte(1))
+        components.insert("minecraft:tooltip_display", Tag.Compound(hidden))
+    } else {
+        components.insert("minecraft:custom_name", span(name, if slot == 4 { "#FFCF72" } else { "#64E3DE" }, "", true))
+        if not lines.is_empty() { components.insert("minecraft:lore", Tag.List(lines.copy())) }
+    }
+    var item = LinkedMap<String, Tag>()
+    item.insert("id", Tag.String("minecraft:{icon}"))
+    item.insert("count", Tag.Int(1))
+    item.insert("components", Tag.Compound(components))
+    try ctx.inventory_set(view, slot, to_bytes(Tag.Compound(item)))
+}
+
+fn card(ctx: RegionCtx, view: Inventory, slot: u32, icon: String, title: String, text: String, action: String = "", subtitle: String = "", second: String = "") ! AbiError {
+    var lore = List<Tag>()
+    if not subtitle.is_empty() { lore.push(span(subtitle, "#FFCF72")) }
+    lore.push(span("", "gray"))
+    if second.is_empty() {
+        lore.push(span(text, "#C5CFD7"))
+    } else {
+        lore.push(span("• {text}", "#C5CFD7"))
+        lore.push(span("• {second}", "#C5CFD7"))
+    }
+    if not action.is_empty() {
+        lore.push(span("", "gray"))
+        lore.push(span(action, "#8CDBBD"))
+    }
+    try slot_item(ctx, view, slot, icon, title, lore)
+}
+
+fn metric(ctx: RegionCtx, view: Inventory, slot: u32, icon: String, title: String, n: i64, note: String, other: String = "", count: i64 = 0) ! AbiError {
+    var lore: List<Tag> = [span("- {n}.", "#FFCF72")]
+    if not other.is_empty() {
+        lore.push(span(other, "#64E3DE", "", true))
+        lore.push(span("- {count}.", "#FFCF72"))
+    }
+    lore.push(span("", "gray"))
+    lore.push(span(note, "#C5CFD7"))
+    try slot_item(ctx, view, slot, icon, title, lore)
+}
+
+fn quantity(n: i64, unit: String, cap: i64 = 0) -> String {
+    let total = if cap > 0 { cap } else { n }
+    let suffix = if total == 1 { "" } else { "s" }
+    if cap > 0 { return "- {n} of {cap} {unit}{suffix}." }
+    return "- {n} {unit}{suffix}."
+}
+
+fn home(ctx: RegionCtx, view: Inventory, name: String, r: Rules, control: bool) ! AbiError {
+    try card(ctx, view, 4, "spyglass", r.display, "Review recent breaks and visibility changes.", "Click to Refresh", "Inspecting {name}", "No scores or penalties are issued.")
+    try card(ctx, view, 10, "deepslate_diamond_ore", "Ore Protection", "See how Calcite hides ore and sends decoys.", "Click to View")
+    try card(ctx, view, 12, "compass", "Mining Activity", "Compare dig attempts with completed breaks.", "Click to Inspect", name)
+    try card(ctx, view, 14, "clock", "Server Statistics", "See time and memory used to hide blocks.", "Click to View")
+    if r.enabled {
+        try card(ctx, view, 16, "end_rod", "Mining Trail", "Close this menu and mark recent breaks.", "Click to Show", name, "Only you see the brief particle trail.")
+    } else {
+        try card(ctx, view, 16, "barrier", "Mining Trail - OFF", "The server has disabled trail markers.")
+    }
+    try card(ctx, view, 19, "brush", "My Trail", "Choose marker count, radius and age.", "Click to Adjust")
+    try card(ctx, view, 21, "comparator", "Server Limits", "See the trail rules set in config.toml.", "Click to View")
+    try card(ctx, view, 23, "book", "Review Guide", "Learn what a decoy change can tell you.", "Click to Read")
+    try card(ctx, view, 25, "writable_book", "Command Help", "Close the menu and send shortcuts to chat.", "Click for Commands", "", "Select a shortcut to edit it before sending.")
+    try card(ctx, view, 28, "amethyst_cluster", "Decoy Evidence", "See which digs removed a fake vein.", "Click to Inspect", name)
+    if control { try card(ctx, view, 30, "ender_eye", "Strict Rays", "Stop revealing ore ahead of a player's view.", "Click to Manage", name) }
+    try slot_item(ctx, view, 36, "cyan_stained_glass_pane")
+}
+
+fn protection(ctx: RegionCtx, view: Inventory, m: Settings) ! AbiError {
+    try card(ctx, view, 4, "spyglass", "Ore Protection", "Calcite controls what each player sees.", "Click to Refresh", "Server Settings", "These settings are read only here.")
+    try card(ctx, view, 10, "stone", "Hiding - {m.enabled}", "Hiding disguises buried ore as nearby rock.")
+    let decoy = match m.decoys {
+        "Veins" => "Small clusters mimic ore found at that depth.",
+        "Full" => "Deep rock appears packed with ore.",
+        _ => "Calcite sends no fake ore.",
+    }
+    try card(ctx, view, 12, "diamond", "Decoys - {m.decoys}", decoy, "", "", "Fake ore never changes the actual block.")
+    try card(ctx, view, 14, "ender_eye", "Raycasting - {m.ray}", "Sight lines help reveal ore in dark caves.")
+    try card(ctx, view, 16, "paper", "Server Setup", "Edit ore protection in calcite.properties.", "", "", "Restart Calcite to apply those changes.")
+}
+
+fn activity(ctx: RegionCtx, view: Inventory, name: String, s: Snapshot) ! AbiError {
+    let range = if s.partial { "Partial History" } else { "Recent History" }
+    let detail = if s.partial { "A gap cut off earlier activity." } else { "Counts cover the retained events only." }
+    try card(ctx, view, 4, "compass", "Mining Activity", detail, "Click to Refresh", "{name} | {range}", "Counts alone cannot establish intent.")
+    try metric(ctx, view, 11, "cobblestone", "Direct Breaks", i64(s.mined), "Only direct survival breaks build the trail.", "Excluded Breaks", i64(s.excluded))
+    try metric(ctx, view, 13, "iron_ingot", "Secondary Breaks", i64(s.secondary), "Plugins can break extra blocks in one action.")
+    try metric(ctx, view, 15, "flint", "Dig Starts", i64(s.starts), "Starting a dig does not guarantee a break.", "Dig Aborts", i64(s.aborts))
+    try metric(ctx, view, 20, "amethyst_shard", "Vein Corrections", i64(s.corrections), "A block update replaced a fake vein block.")
+    try metric(ctx, view, 22, "glowstone_dust", "Restored Blocks", i64(s.restored), "Calcite queued the real block state again.")
+    try metric(ctx, view, 24, "end_rod", "Trail Points", i64.wrap(s.path.len()), "Recorded points before your display filters.")
+}
+
+fn evidence_page(ctx: RegionCtx, view: Inventory, name: String, s: Snapshot) ! AbiError {
+    let detail = if s.linked > 0 { "These digs match the exact block change." } else { "Zero means no evidence, not a clean player." }
+    try card(ctx, view, 4, "amethyst_cluster", "Decoy Evidence", detail, "Click to Refresh", "{name} | {coverage(s)}", "Ordinary mining can remove decoys too.")
+    try metric(ctx, view, 11, "diamond_pickaxe", "Linked Changes", i64(s.linked), "This player's own dig removed a fake vein block.")
+    try metric(ctx, view, 13, "tnt", "Other Causes", i64(s.other), "Another player, plugin, blast or piston did it.")
+    try metric(ctx, view, 15, "gray_dye", "Unknown Causes", i64(s.unknown), "Calcite could not name one exact cause.")
+    try metric(ctx, view, 20, "amethyst_shard", "Vein Corrections", i64(s.corrections), "All fake vein changes, whatever the cause.")
+    try metric(ctx, view, 22, "structure_void", "No Earlier Record", i64(s.unseen), "Calcite cannot say what these blocks showed.", "Type Not Recorded", i64(s.unsorted))
+    try metric(ctx, view, 24, "recovery_compass", "Turn-Away Patterns", i64(s.patterns), "Turned to a fake, then left once it vanished.")
+}
+
+fn strict_page(ctx: RegionCtx, view: Inventory, name: String, r: Rules, now: Rays) ! AbiError {
+    let state = rays_state(now)
+    try card(ctx, view, 4, "ender_eye", "Strict Rays", "Changes take a moment to settle.", "Click to Refresh", name, "The server's own protection never weakens.")
+    try card(ctx, view, 10, "clock", "Status - {state}", "Ends on a timer, world change or disconnect.", "", quantity(now.seconds, "Second"))
+    if not now.supported {
+        try card(ctx, view, 12, "barrier", "Tighten - OFF", "Raycasting must be on for this player.")
+    } else if not r.strict {
+        try card(ctx, view, 12, "barrier", "Tighten - OFF", "The server has disabled this in config.toml.")
+    } else {
+        try card(ctx, view, 12, "iron_bars", "Tighten", "Stop loading ore early along a player's path.", "Click to Apply", quantity(r.lease, "Second"), "Ore may appear slightly late for them.")
+    }
+    try card(ctx, view, 14, "milk_bucket", "Release", "Return to the server's normal ray checks.", if now.active and now.ours { "Click to Release" } else { "" })
+    try card(ctx, view, 16, "paper", "What It Changes", "Decoys and hidden blocks stay the same.", "", "", "This is a precaution, not a penalty.")
+}
+
+fn statistics(ctx: RegionCtx, view: Inventory, m: Stats) ! AbiError {
+    try card(ctx, view, 4, "clock", "Server Statistics", "Totals cover all players, including repeats.", "Click to Refresh", "Since Startup", "Sample taken at tick {m.tick}.")
+    try metric(ctx, view, 11, "grass_block", "Protected Chunks", m.chunks, "Chunk packets sent with block hiding.")
+    try metric(ctx, view, 13, "deepslate", "Replaced Blocks", m.cells, "Counts can overlap when a decoy hides ore.", "Decoy Blocks", m.fakes)
+    try metric(ctx, view, 15, "ender_eye", "Sight Lines", m.rays, "A ray limit can end a visibility check early.", "Checks Cut Short", m.cut)
+    try metric(ctx, view, 20, "redstone", "Distant Work Dropped", m.dropped, "Calcite skipped queued work for far blocks.")
+    try metric(ctx, view, 22, "map", "Peak Terrain Bytes", m.peak, "Highest memory use for terrain visibility.")
+    try metric(ctx, view, 24, "repeater", "Total Time in Nanoseconds", m.time, "Time spent on ore protection across ticks.")
+}
+
+fn adjust_hint(cap: i64) -> String {
+    return if cap > 1 { String("Left / Right Click to Cycle") } else { String() }
+}
+
+fn options(ctx: RegionCtx, view: Inventory, r: Rules, pref: Preferences) ! AbiError {
+    let d = effective(r, pref)
+    let detail = if r.enabled { "Your choices reset when you leave." } else { "The server has disabled all trail markers." }
+    try card(ctx, view, 4, "brush", "My Trail", "Lower any limit to show fewer markers.", "Click to Refresh", "This Session", detail)
+    try card(ctx, view, 10, "end_rod", "Points", "Show the newest matching breaks first.", adjust_hint(r.points), quantity(d.points, "Point", r.points))
+    try card(ctx, view, 12, "compass", "Radius", "Measure from you to each block center.", adjust_hint(r.radius), quantity(d.radius, "Block", r.radius))
+    try card(ctx, view, 14, "clock", "Maximum Age", "Hide older breaks to focus on recent digs.", adjust_hint(r.age), quantity(d.age, "Second", r.age))
+    try card(ctx, view, 16, "milk_bucket", "Use Server Defaults", "Reset all three of your display choices.", "Click to Reset", "", "Other staff keep their own settings.")
+}
+
+fn limits(ctx: RegionCtx, view: Inventory, r: Rules) ! AbiError {
+    let enabled = if r.enabled { "ON" } else { "OFF" }
+    let partial = if r.partial { "ON" } else { "OFF" }
+    try card(ctx, view, 4, "comparator", "Server Limits", "Edit config.toml, then reload the plugin.", "Click to Refresh", "Read Only", "Time uses 20 game ticks per second.")
+    try card(ctx, view, 10, "end_rod", "Trail Markers - {enabled}", "This covers markers from chat and the menu.", "", "", "Activity counts remain available either way.")
+    try card(ctx, view, 12, "glowstone_dust", "Point Limit", "Most locations shown in a single request.", "", quantity(r.points, "Point"))
+    try card(ctx, view, 14, "compass", "Maximum Radius", "Distance includes height above or below you.", "", quantity(r.radius, "Block"))
+    try card(ctx, view, 16, "clock", "Maximum Age", "Older breaks stay in counts but lose markers.", "", quantity(r.age, "Second"))
+    let policy = if r.partial { "Only breaks after the gap can appear." } else { "A gap blocks the entire trail." }
+    try card(ctx, view, 19, "paper", "Partial Trails - {partial}", "A reload or full history can leave a gap.", "", "", policy)
+    try card(ctx, view, 21, "repeater", "Pause Limit", "Longer pauses start a new trail.", "", quantity(r.pause, "Second"))
+    try card(ctx, view, 23, "ladder", "Step Limit", "Add movement along all three axes.", "", quantity(r.step, "Block"), "A larger step starts a new trail.")
+    try card(ctx, view, 25, "oak_sign", "Step Example", "Two blocks east and one up count as three.")
+}
+
+fn guide(ctx: RegionCtx, view: Inventory) ! AbiError {
+    try card(ctx, view, 4, "book", "Review Guide", "Use the evidence to guide a closer look.", "Click to Refresh", "Staff Reference")
+    try card(ctx, view, 10, "diamond_ore", "Decoy Changes", "Nearby digging can remove a decoy.", "", "", "Decoy Evidence shows the known causes.")
+    try card(ctx, view, 12, "glowstone_dust", "Overlapping Counts", "One update can count in both totals.", "", "", "Avoid adding corrections to restorations.")
+    try card(ctx, view, 14, "map", "Reading a Trail", "Markers show breaks, not player positions.", "", "", "Gaps can reflect distance, age or a pause.")
+    try card(ctx, view, 16, "spyglass", "Before Taking Action", "Check for caves and exposed ore first.", "", "", "Look for a pattern across separate trips.")
+}
+
+fn paint(ctx: RegionCtx, view: Inventory, state: Panel, p: Player) ! Text {
+    let target = Player { raw: state.target }
+    let ok(name) = ctx.player_name(target) else fail Text.parse("<red>The player has left.")
+    let r = try Rules.of(ctx)
+    match state.page {
+        0 => try home(ctx, view, name, r, try can_tighten(ctx, p)),
+        1 => try protection(ctx, view, try settings(ctx)),
+        2 => try activity(ctx, view, name, try read_snapshot(ctx, target, r)),
+        3 => {
+            let m = stats(ctx) else fail Text.parse("<red>No visibility sample is available yet.")
+            try statistics(ctx, view, m)
+        },
+        4 => try options(ctx, view, r, try Preferences.of(ctx, p)),
+        5 => try limits(ctx, view, r),
+        6 => try guide(ctx, view),
+        7 => try evidence_page(ctx, view, name, try read_snapshot(ctx, target, r)),
+        8 => try strict_page(ctx, view, name, r, try read_rays(ctx, target)),
+        _ => fail Text.parse("<red>Reopen the staff menu."),
+    }
+    if state.page != 0 { try card(ctx, view, 36, "arrow", "Back", "Keep the same player selected.", "Click to Go Back") }
+    try card(ctx, view, 40, "prismarine_crystals", "Refresh", "Read the latest values for this page.", "Click to Refresh")
+}
+
+fn open_panel(ctx: RegionCtx, p: Player, target: Player) ! Text {
+    let where = try ctx.player_location(p)
+    let style = try ctx.id_resolve(REGISTRY_MENU, "minecraft:generic_9x5")
+    let view = try ctx.inventory_open_virtual(p, style, try Text.plain((try Rules.of(ctx)).display).component(ctx))
+    let id = try ctx.inventory_track_virtual(view, 0)
+    let state = Panel { id: id, world: where.world, target: target.raw }
+    for i in 0..45 {
+        if i >= 9 and i < 36 and i % 9 != 0 and i % 9 != 8 { continue }
+        let pane = match i {
+            0 | 8 | 36 | 44 | 3 | 5 | 39 | 41 => String("cyan"),
+            18 | 26 => String("orange"),
+            _ => String("black"),
+        }
+        try slot_item(ctx, view, u32.wrap(i), "{pane}_stained_glass_pane")
+    }
+    try paint(ctx, view, state, p)
+    try state.put(ctx, p)
+}
+
+fn close(ctx: RegionCtx, p: Player, state: Panel) ! AbiError {
+    try Panel.clear(ctx, p)
+    if state.id > 0 {
+        if let err(_) = ctx.inventory_close_virtual(p, state.id) { return }
+    }
+}
+
+@on("virtual_menu")
+pub fn click(ctx: RegionCtx, e: Event) ! AbiError {
+    let p = e.player("player") else return
+    let id = e.get<i64>("view") else return
+    let phase = e.get<i32>("phase") else return
+    var state = try Panel.of(ctx, p)
+    if id <= 0 or id != state.id { return }
+    if phase == 2 or phase == 3 { try Panel.clear(ctx, p); return }
+    if phase != 1 { return }
+    if not (try Inspect.check(ctx, p)) or (try ctx.player_location(p)).world != state.world { try close(ctx, p, state); return }
+    if e.get<i32>("size") != some(45) or e.get<i32>("action") != some(0) { return }
+    let button = e.get<i32>("button") else return
+    let slot = e.get<i32>("slot") else return
+    if button != 0 and (button != 1 or state.page != 4 or (slot != 10 and slot != 12 and slot != 14)) { return }
+    if state.page == 0 and (slot == 16 or slot == 25) {
+        if slot == 16 and not (try Rules.of(ctx)).enabled { return }
+        try close(ctx, p, state)
+        if slot == 25 { try commands(ctx, p); return }
+        if let err(msg) = trail_for(ctx, p, Player { raw: state.target }) { try tell(ctx, p, msg) }
+        return
+    }
+    let ok(view) = ctx.inventory_edit_virtual(p, id) else { try close(ctx, p, state); return }
+    let previous = state.page
+    if slot == 36 and state.page != 0 { state.page = 0 }
+    else if slot != 40 and slot != 4 {
+        if state.page == 0 {
+            state.page = match slot { 10 => 1, 12 => 2, 14 => 3, 19 => 4, 21 => 5, 23 => 6, 28 => 7, 30 => 8, _ => return }
+            if state.page == 8 and not (try can_tighten(ctx, p)) { return }
+        } else if state.page == 4 {
+            let key = match slot { 10 => "points", 12 => "radius", 14 => "age", 16 => "reset", _ => return }
+            try adjust(ctx, p, try Rules.of(ctx), key, button == 1)
+        } else if state.page == 8 {
+            if slot != 12 and slot != 14 { return }
+            if let err(msg) = set_rays(ctx, p, Player { raw: state.target }, slot == 12) { try tell(ctx, p, msg) }
+        } else { return }
+    }
+    if state.page == 8 and not (try Strict.check(ctx, p)) { try close(ctx, p, state); return }
+    if previous != state.page {
+        for old in [10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 28, 30] {
+            try ctx.inventory_set(view, u32.wrap(old), [])
+        }
+    }
+    if let err(msg) = paint(ctx, view, state, p) {
+        try close(ctx, p, state)
+        try tell(ctx, p, msg)
+        return
+    }
+    try state.put(ctx, p)
+}
+
+@on("player_quit")
+pub fn quit(ctx: RegionCtx, e: Event) ! AbiError {
+    if let p = e.player("player") { try Panel.clear(ctx, p) }
+}
+
+@on("hot_restart_adopt")
+pub fn adopted(ctx: RegionCtx, e: Event) ! AbiError {
+    if let p = e.player("player") { try Panel.clear(ctx, p) }
+}
+
+@on("player_change_world")
+pub fn move_world(ctx: RegionCtx, e: Event) ! AbiError {
+    if let p = e.player("player") { try close(ctx, p, try Panel.of(ctx, p)) }
+}

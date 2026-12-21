@@ -1,0 +1,194 @@
+import history.{Snapshot, consume}
+import std.nbt.{Tag}
+
+fn row(seq: i64, kind: String) -> LinkedMap<String, Tag> {
+    var m = LinkedMap<String, Tag>()
+    m.insert("seq", Tag.Long(seq))
+    m.insert("tick", Tag.Long(seq + 100))
+    m.insert("type", Tag.String(kind.copy()))
+    m.insert("pos", Tag.IntArray([i32.wrap(seq), -48, 0]))
+    return m
+}
+
+fn update(seq: i64, bit: i32, real: bool) -> Tag {
+    var m = row(seq, "update")
+    var a = LinkedMap<String, Tag>()
+    var b = LinkedMap<String, Tag>()
+    a.insert("state", Tag.Int(42))
+    a.insert("kind", Tag.String("fake"))
+    a.insert("underlay", Tag.String(if bit & 1 != 0 { String("ground_only") } else { String("mixed_or_unknown") }))
+    a.insert("mode", Tag.String(if bit & 2 != 0 { String("veins") } else { String("full") }))
+    if bit & 4 != 0 { a.insert("group", Tag.Long(1)) }
+    a.insert("packet", Tag.Long(20))
+    a.insert("tick", Tag.Long(40))
+    b.insert("kind", Tag.String(if real { String("real") } else { String("concealed") }))
+    b.insert("state", Tag.Int(if bit & 8 != 0 { 77 } else { 42 }))
+    b.insert("packet", Tag.Long(if bit & 16 != 0 { 21 } else { 19 }))
+    b.insert("tick", Tag.Long(if bit & 32 != 0 { 41 } else { 39 }))
+    m.insert("prior", Tag.Compound(a))
+    m.insert("current", Tag.Compound(b))
+    m.insert("restored", Tag.Byte(if real { 1 } else { 0 }))
+    return Tag.Compound(m)
+}
+
+fn harvest(seq: i64, mode: i32, secondary: i8) -> Tag {
+    var m = row(seq, "mined")
+    m.insert("gamemode", Tag.Int(mode))
+    m.insert("secondary", Tag.Byte(secondary))
+    return Tag.Compound(m)
+}
+
+fn timed(seq: i64, tick: i64, x: i32, y: i32) -> Tag {
+    var m = row(seq, "mined")
+    m.insert("tick", Tag.Long(tick))
+    m.insert("pos", Tag.IntArray([x, y, 0]))
+    m.insert("gamemode", Tag.Int(0))
+    m.insert("secondary", Tag.Byte(0))
+    return Tag.Compound(m)
+}
+
+// The exact shape Calcite's view_page writes for a sparse decoy correction.
+fn cleared(seq: i64, tick: i64, target: List<i32>, cause: List<i32>, group: i64, edit: i32 = 0) -> Tag {
+    var a = LinkedMap<String, Tag>()
+    a.insert("kind", Tag.String("fake"))
+    a.insert("state", Tag.Int(42))
+    a.insert("packet", Tag.Long(2))
+    a.insert("chunk_packet", Tag.Long(2))
+    a.insert("tick", Tag.Long(50))
+    a.insert("source", Tag.String("chunk"))
+    a.insert("group", Tag.Long(group))
+    a.insert("mode", Tag.String("veins"))
+    a.insert("underlay", Tag.String("ground_only"))
+    var b = LinkedMap<String, Tag>()
+    b.insert("kind", Tag.String("real"))
+    b.insert("state", Tag.Int(77))
+    b.insert("packet", Tag.Long(100 + seq))
+    b.insert("chunk_packet", Tag.Long(if edit == 5 { 3 } else { 2 }))
+    b.insert("tick", Tag.Long(tick))
+    b.insert("source", Tag.String("single"))
+    var m = row(seq, "update")
+    m.insert("tick", Tag.Long(tick))
+    m.insert("pos", Tag.IntArray(target.copy()))
+    m.insert("prior", Tag.Compound(a))
+    m.insert("current", Tag.Compound(b))
+    m.insert("restored", Tag.Byte(1))
+    let cause_name = match edit { 1 => "unknown", 2 => "explosion", 3 => "other_player", 8 => "secondary", _ => "direct" }
+    m.insert("cause", Tag.String(String(cause_name)))
+    if edit != 1 {
+        m.insert("cause_pos", Tag.IntArray(cause.copy()))
+        m.insert("actor", Tag.Long(if edit == 3 or edit == 4 { 9 } else { 7 }))
+        m.insert("secondary", Tag.Byte(if edit == 8 { 1 } else { 0 }))
+    }
+    return Tag.Compound(m)
+}
+
+// Cross, turn toward a fake at x 20, lose it at x 15, then mine away.
+fn hunt(edit: i32 = 0) -> Snapshot {
+    let steps: List<(i32, i32)> = [(12, 0), (12, 1), (12, 2), (13, 2), (14, 2), (15, 2), (15, 3), (15, 4), (15, 5)]
+    var s = Snapshot()
+    var seq = 0i64
+    for i in 0..steps.len() {
+        let (x, z) = steps[i]
+        let tick = 100 + i64.wrap(i) * 5 + (if i > 5 { 10i64 } else { 0i64 })
+        seq += 1
+        var m = row(seq, "mined")
+        m.insert("tick", Tag.Long(tick))
+        m.insert("pos", Tag.IntArray([x, -48, z]))
+        m.insert("gamemode", Tag.Int(0))
+        m.insert("secondary", Tag.Byte(0))
+        assert(consume(mut s, Tag.Compound(m), 100, 3, 7))
+        if i == 5 {
+            seq += 1
+            let from: List<i32> = if edit == 6 { [15, -48, 1] } else { [15, -48, 2] }
+            assert(consume(mut s, cleared(seq, tick + 1, [20, -48, 2], from, 3, edit), 100, 3, 7))
+            if edit == 7 {
+                seq += 1
+                assert(consume(mut s, cleared(seq, tick + 1, [15, -48, 7], from, 4), 100, 3, 7))
+            }
+            if edit == 9 {
+                seq += 1
+                var lost = row(seq, "invalidated")
+                lost.insert("tick", Tag.Long(tick + 1))
+                assert(consume(mut s, Tag.Compound(lost), 100, 3, 7))
+            }
+        }
+    }
+    return s
+}
+
+fn attribution() {
+    let found = hunt()
+    assert(found.linked == 1 and found.patterns == 1 and found.corrections == 1 and found.unknown == 0 and found.other == 0)
+    // 1 unknown, 2 blast, 3 other miner, 4 wrong actor, 5 resent chunk,
+    // 6 wrong block, 7 two veins from one break, 8 plugin break, 9 lost history.
+    for edit in 1..10 {
+        let s = hunt(edit)
+        assert(s.patterns == 0)
+        assert(s.linked + s.other + s.unknown == s.corrections)
+        assert(s.linked == (match edit { 5 => 1, 7 => 2, _ => 0 }))
+        assert(s.other == (match edit { 2 | 3 | 8 => 1, _ => 0 }))
+        assert(s.unknown == (match edit { 1 | 4 | 6 => 1, _ => 0 }))
+    }
+}
+
+// Two different host limits must stay distinguishable, and neither is evidence.
+fn missing_images() {
+    var s = Snapshot()
+    for i in 1..3 {
+        var prior = LinkedMap<String, Tag>()
+        prior.insert("kind", Tag.String("unknown"))
+        if i == 2 {
+            prior.insert("state", Tag.Int(42))
+            prior.insert("packet", Tag.Long(2))
+            prior.insert("tick", Tag.Long(50))
+        }
+        let Tag.Compound(m) = update(i64(i), 63, true) else return
+        var r = m.copy()
+        r.insert("prior", Tag.Compound(prior))
+        assert(consume(mut s, Tag.Compound(r)))
+        assert(s.unseen == 1 and s.unsorted == i - 1)
+    }
+    assert(s.corrections == 0 and s.linked + s.other + s.unknown == 0)
+}
+
+fn main() {
+    attribution()
+    missing_images()
+    var trail = Snapshot()
+    assert(consume(mut trail, timed(1, 10, 0, 0), 20, 2))
+    assert(consume(mut trail, timed(2, 30, 1, 1), 20, 2) and trail.path.len() == 2)
+    assert(consume(mut trail, timed(3, 51, 2, 1), 20, 2) and trail.path.len() == 1)
+    assert(consume(mut trail, timed(4, 52, 4, 2), 20, 2) and trail.path.len() == 1)
+    assert(consume(mut trail, timed(5, 252, 9, 3), 200, 6) and trail.path.len() == 2)
+    assert(trail.mined == 5 and not trail.partial)
+    for bit in 0..64 {
+        for real in [true, false] {
+            var test = Snapshot()
+            assert(consume(mut test, update(1, bit, real)))
+            assert(test.corrections == (if bit == 63 { 1 } else { 0 }))
+            assert(test.restored == (if real and (bit & 56) == 56 { 1 } else { 0 }))
+            assert(test.mined == 0 and test.path.is_empty())
+        }
+    }
+    var s = Snapshot()
+    for i in 1..129 {
+        assert(consume(mut s, harvest(i64(i), 0, 0)))
+        assert(s.path.len() == usize.wrap(i.min(24)))
+        assert(s.path[0].x == (i - 23).max(1))
+    }
+    assert(s.mined == 128 and not s.partial and s.path[23].op == 0)
+    assert(consume(mut s, harvest(129, 0, 1)) and s.secondary == 1 and s.mined == 128)
+    assert(consume(mut s, harvest(130, 1, 0)) and s.path.is_empty() and s.excluded == 1)
+    assert(consume(mut s, harvest(140, 0, 0)) and s.partial and s.mined == 1 and s.secondary == 0)
+    assert(not consume(mut s, harvest(140, 0, 0)))
+    assert(consume(mut s, Tag.Compound(row(141, "invalidated"))) and s.mined == 0 and s.path.is_empty())
+    assert(consume(mut s, Tag.Compound(row(142, "start"))) and s.starts == 1)
+    assert(consume(mut s, Tag.Compound(row(143, "abort"))) and s.aborts == 1 and s.mined == 0)
+    var bad = row(144, "mined")
+    bad.insert("gamemode", Tag.Int(0))
+    bad.insert("secondary", Tag.Byte(0))
+    bad.insert("op", Tag.Long(1234))
+    bad.insert("origin", Tag.Long(1233))
+    assert(not consume(mut s, Tag.Compound(bad)))
+    println("PASS: 128 visibility combinations, bounded history, mixed actions, gaps, one linked pattern and nine rejected causes")
+}

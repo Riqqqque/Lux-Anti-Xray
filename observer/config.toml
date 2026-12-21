@@ -1,0 +1,42 @@
+# Lux Anti-X-ray | Staff review
+# Edit plugins/lux_antixray/config.toml, then run this in the server console
+# calcite plugin reload lux_antixray
+# Check the log and reopen /lux menu > Server Limits to verify your changes.
+# Use whole numbers and unquoted true or false. Unknown keys are rejected.
+# These options affect staff review only. Calcite controls ore hiding, fake
+# veins and raycasting. Lux never changes terrain, the seed or player access.
+
+# Short title in chat and the chest. Use 1 to 20 bytes of plain text.
+# This has no effect on /lux, permissions or the plugin directory.
+display_name = "Anti-X-ray"
+
+[trail]
+# Allow staff to request a private burst of markers from the menu or /lux path.
+# Set false to keep the activity counters available without drawing trails.
+enabled = true
+
+# Reloading Lux or filling the 128-event buffer can leave a gap in history.
+# Show only the retained segment and label it Partial. Set false to block
+# incomplete trails entirely. Lux never connects breaks across a gap.
+allow_partial = true
+
+# Limits per request. Staff can lower these for their own session in My Trail.
+# Show the newest eligible breaks first. Fewer points reduce visual clutter.
+max_points = 24        # 1 to 24 break locations
+radius_blocks = 32     # 1 to 32 blocks from the viewer, including height
+max_age_seconds = 60   # 1 to 60 seconds of game time, at 20 ticks per second
+
+[continuity]
+# Start a new trail when EITHER limit is exceeded between direct survival
+# breaks. These limits do not remove earlier breaks from activity counts.
+# Shorter pauses separate mining trips. Larger steps connect wider tunnels.
+max_pause_seconds = 5  # 1 to 30 seconds of game time
+max_step_blocks = 3    # 1 to 8 blocks, adding the X, Y and Z distances
+# Example: two blocks east and one up count as a step of three.
+
+[strict_rays]
+# Let staff with lux_antixray.strict tighten ray checks for one player. Calcite
+# then stops revealing ore ahead of that player's movement. It needs raycasting
+# and the visibility_control grant. Lux never applies this on its own.
+enabled = true
+seconds = 30           # 1 to 60 seconds before the normal checks return
