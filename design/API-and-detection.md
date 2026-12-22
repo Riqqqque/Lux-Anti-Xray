@@ -25,13 +25,13 @@ The server owns realistic fake veins, line-of-sight checks, block correction and
 3. Require three steps increasing the distance after a response allowance. Silence, quitting and a single lucky turn never qualify.
 4. Return a staff review signal after three independent episodes in 6,000 ticks. Ignore duplicate operations and groups, and targets less than 12 blocks apart by Manhattan distance. The ten-tick response floor, distances, time windows and threshold are experimental. Test high latency before adapting them. This signal cannot establish intent.
 
-## Decoy attribution in the 0.3.0 preview
+## Decoy attribution in the observer preview
 
-Observer 0.3.0 links a correction by its named cause position, the player session and a retained survival break. An ordinary dig has no operation ID, so an ID is compared only when both records carry one.
+The observer links a correction by its named cause position, the player session and a retained survival break. An ordinary dig has no operation ID, so an ID is compared only when both records carry one.
 
-The first private host rarely had the evidence. Over six automated runs it linked 2 of 48 decoys that vanished on the client. Live chunks are encoded after they are queued, and that host did not record them. It also sampled chunks only within 12 blocks of the player.
+The first private development host rarely had the evidence. Over six automated runs it linked 2 of 48 decoys that vanished on the client. Live chunks are encoded after they are queued, and that host did not record them. It also sampled chunks only within 12 blocks of the player.
 
-The current private host, `mining-repairs-39039facc`, notes when each chunk was sent to each viewer. When a dig makes it repair a sparse vein, it records the replaced decoy, its vein and whether only ordinary ground lies beneath. If anything in between is uncertain, the record stays unknown.
+Calcite now notes when each chunk was sent to each viewer. When a dig makes it repair a sparse vein, it records the replaced decoy, its vein and whether only ordinary ground lies beneath. If anything in between is uncertain, the record stays unknown. This is part of plugin API 1.9, merged in Calcite 9c4f9005f. The figures below come from the private build that preceded it. One run on 9c4f9005f linked all 8 of its sites, 7 with a full pattern.
 
 | Automated flat-world test | Result |
 | --- | --- |

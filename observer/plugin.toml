@@ -1,5 +1,5 @@
 id = "lux_antixray"
 name = "Lux Anti-X-ray"
-version = "0.3.0"
-api_version = "1.6"
+version = "0.3.1"
+api_version = "1.9"
 capabilities = ["commands", "events", "mining_observer", "visibility_control", "virtual", "persistence", "world_write"]

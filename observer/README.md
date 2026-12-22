@@ -1,10 +1,10 @@
-# Lux Anti-X-ray 0.3.0 · Observer preview
+# Lux Anti-X-ray 0.3.1 · Observer preview
 
-This standalone WebAssembly plugin gives staff recent mining reports, personal trail controls and a read-only view of Calcite’s ore visibility settings. It needs **mining-repairs-39039facc**, a private development build of Calcite for Minecraft Java 26.4.1, protocol 779. That build is not available for download, so for now this folder is source to read rather than a plugin to install. The version number 1.6 alone does not identify a compatible SDK or server. The original stock 0.1.0 source and build are separate.
+This standalone WebAssembly plugin gives staff recent mining reports, personal trail controls and a read-only view of Calcite’s ore visibility settings. It needs Calcite at [commit 9c4f9005f](https://github.com/ellipog/calcite/commit/9c4f9005f0433c1ca1e29c6cb4b992e9f32a3a8c) or later, which has plugin API 1.9, on Minecraft Java 26.4.1, protocol 779. Nightlies from before December 22, 2026 are too old. There is no packaged Lux release yet. The original stock 0.1.0 source and build are separate.
 
 **Staff review only.** Lux never scores or punishes a player and never changes world generation. It reports what the host queued, which cannot prove what a miner saw. The one control, Strict Rays, is a short precaution that a staff member starts by hand.
 
-**Decoy evidence is new and only tested with automated clients.** The host records which decoy a dig removed when it can establish what that player was sent. It linked a removal at all 120 sites of our flat-world fixture. Real miners and generated terrain are untested. When the host is unsure, the record stays unknown. Read **Not Enough Data** as exactly that. It never clears a player.
+**Decoy evidence is new and only tested with automated clients.** The host records which decoy a dig removed when it can establish what that player was sent. It linked a removal at all 120 sites of our flat-world fixture on the build that preceded API 1.9, and at all 8 sites of one run on the merged version. Real miners and generated terrain are untested. When the host is unsure, the record stays unknown. Read **Not Enough Data** as exactly that. It never clears a player.
 
 ## Staff commands
 
@@ -32,7 +32,7 @@ Open `/lux menu Alex` to review Alex. The chest title defaults to **Anti-X-ray**
 | Mining Activity | Compare attempts, direct survival breaks, plugin-driven breaks and visibility changes. Check the history label first. |
 | Server Statistics | Look for visibility checks cut short by the ray budget. Counts and time cover the server as a whole. |
 | Decoy Evidence | Compare fake vein changes linked to this player's own digs with those from other or unknown causes. **No Earlier Record** counts nearby changes with no remembered image. **Type Not Recorded** counts those where the host knew the block but not whether it was fake. |
-| Strict Rays | Stop Calcite revealing ore ahead of this player's movement for a short time. Refresh to confirm the change. Shown only with `lux_antixray.strict` and the `visibility_control` grant. |
+| Strict Rays | Stop Calcite revealing ore ahead of this player's movement for a short time. Refresh to confirm the change. Shown only with `lux_antixray.strict` and the `visibility_control` capability. |
 | Mining Trail | Close the menu and show markers only to you. Markers identify block centers. They cannot reconstruct the player's exact movement. |
 | My Trail | Left-click to advance through the available values. Right-click goes back. Each setting wraps around and includes the exact server cap. Select **Use Server Defaults** to reset all three. |
 | Server Limits | Check the active limits after a reload. Only the config file can change them. |
@@ -41,7 +41,7 @@ Open `/lux menu Alex` to review Alex. The chest title defaults to **Anti-X-ray**
 
 ## Configure Lux
 
-First load creates [`plugins/lux_antixray/config.toml`](config.toml). Edit that file on the server. To apply it, run `calcite plugin reload lux_antixray` from the console. Look for `Lux settings loaded`, reopen the menu and check **Server Limits**. Reloading interrupts the mining history for connected players.
+First load creates [`plugins/lux_antixray/config.toml`](config.toml). Edit that file on the server. To apply it, run `plugin reload lux_antixray` from the console. Look for `Lux settings loaded`, reopen the menu and check **Server Limits**. Reloading interrupts the mining history for connected players.
 
 The host fills missing settings and preserves existing values and comments. Lux rejects unknown names, invalid types and out-of-range numbers before replacing the running plugin. Correct the file and reload again if the log reports a problem. An invalid file at first launch prevents startup of Lux.
 
@@ -78,31 +78,40 @@ Calcite normally reveals ore slightly ahead of a moving player. Strict Rays turn
 
 The request ends after the configured time, on a world change, on disconnect or when Lux reloads. It needs raycasting on the server. Another plugin's request is never replaced. Each request and release is written to the server log with both names.
 
-## Private build and test
+## Build and test
 
-Use Python 3.12, Calx nightly 202612201104 at a0c585549dca and wasm-ld on PATH. Run in PowerShell at the repository root. Set `$kit` to the private kit directory and `$eula` to an existing accepted test server EULA file.
+Use Python 3.12, Calx nightly 202612201104 at a0c585549dca and wasm-ld on PATH. Run in PowerShell at the repository root. Set `$repo` to a Calcite checkout that contains commit 9c4f9005f, `$server` to a folder with `calcite.exe` and `wasmtime.dll` from that commit or later, and `$eula` to an existing accepted test server EULA file.
 
 ```powershell
 $calx = (Get-Command calx -CommandType Application).Source
 python -B tools/test.py $calx
-python -B tools/build.py --observer $kit $calx
-python -B tests/fixture.py --kit $kit --plugin build/observer/lux_antixray --eula $eula
-python -B tests/fixture.py --kit $kit --plugin build/observer/lux_antixray --eula $eula --config
-python -B tests/fixture.py --kit $kit --plugin build/observer/lux_antixray --eula $eula --no-grant
-python -B tests/fixture.py --kit $kit --plugin build/observer/lux_antixray --eula $eula --no-rays
-python -B tests/fixture.py --kit $kit --plugin build/observer/lux_antixray --eula $eula --evidence
+python -B tools/build.py --observer $server $repo $calx
+python -B tests/fixture.py --server $server --plugin build/observer/lux_antixray --eula $eula
+python -B tests/fixture.py --server $server --plugin build/observer/lux_antixray --eula $eula --config
+python -B tests/fixture.py --server $server --plugin build/observer/lux_antixray --eula $eula --no-grant
+python -B tests/fixture.py --server $server --plugin build/observer/lux_antixray --eula $eula --no-rays
+python -B tests/fixture.py --server $server --plugin build/observer/lux_antixray --eula $eula --evidence
 ```
 
-The build checks the pinned manifest, host, sidecar, API schema and SDK, then compiles in release mode and verifies both archive members. A debug module exhausted the default callback budget at 128 records. The Windows fixture uses two local protocol clients, a loopback-only offline test world, a whitelist and a synthetic operator. It saves and stops the server, verifies the port closed and keeps the temporary world under the ignored build directory.
+The build takes the SDK from the pinned commit and checks its tree, then compiles in release mode and verifies both archive members. A debug module exhausted the default callback budget at 128 records. The Windows fixture uses two local protocol clients, a loopback-only offline test world, a whitelist and a synthetic operator. It saves and stops the server, verifies the port closed and keeps the temporary world under the ignored build directory.
 
-For a separate private test, place only `build/observer/lux_antixray.calcite` under the paired host’s `plugins/` directory. Remove duplicate copies of the same ID. Merge this section into `plugins/capabilities.toml` while the server is stopped.
+For a separate private test, place only `build/observer/lux_antixray.calcite` under the server’s `plugins/` directory. Remove duplicate copies of the same ID.
+
+By default Calcite gives a plugin every capability it requests, so Lux needs no grant. To keep Lux read-only, deny ray control in `plugins/capabilities.toml` while the server is stopped. Reports still work without it.
+
+```toml
+[plugins.lux_antixray]
+deny = ["visibility_control"]
+```
+
+With `require-trusted-plugins=true` in `calcite.properties`, Calcite withholds both mining capabilities until you grant them, even to a trusted plugin.
 
 ```toml
 [plugins.lux_antixray]
 grant = ["mining_observer", "visibility_control"]
 ```
 
-Leave out `visibility_control` to keep Lux read-only. Reports still work without it. The mining observer grant excludes the power to request mining. Calcite also requires `world_write` for filling virtual inventory slots. Lux uses it only for its staff menu. Session storage holds the active rules, personal display choices and current menu state. There is no persistent case database. Remove the archive and its grant with the server stopped to uninstall.
+While Calcite records or replays a session with anti-X-ray on, it withholds what players were shown. Reports, trails and Strict Rays are unavailable until the recording ends. The mining observer capability excludes the power to request mining. Calcite also requires `world_write` for filling virtual inventory slots. Lux uses it only for its staff menu. Session storage holds the active rules, personal display choices and current menu state. There is no persistent case database. Remove the archive and its section in `plugins/capabilities.toml` with the server stopped to uninstall.
 
 To test native concealment, set `hide-ores=true`, `hide-ores-decoys=veins` and `hide-ores-raycast=true` in the disposable server’s `calcite.properties`. The plugin does not set these options. It leaves seed protection alone.
 

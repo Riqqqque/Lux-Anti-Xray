@@ -1,6 +1,6 @@
 # Lux Anti-X-ray roadmap
 
-**Where things stand** · The [0.1.0 developer preview](README.md) records direct survival harvests. The [0.3.0 observer preview](observer/README.md) adds staff reports, a staff review menu, private trail markers and decoy evidence, but it needs a private Calcite build that has not been released. Live detection, alerts, suspicion profiles, adaptive protection and the full administration menu are planned. There is no production release or release date yet.
+**Where things stand** · The [0.1.0 developer preview](README.md) records direct survival harvests. The [0.3.1 observer preview](observer/README.md) adds staff reports, a staff review menu, private trail markers and decoy evidence, and needs a Calcite build with plugin API 1.9. Live detection, alerts, suspicion profiles, adaptive protection and the full administration menu are planned. There is no production release or release date yet.
 
 Lux will bring three parts of a mining investigation together. Calcite controls which blocks reach each player. Lux analyzes the route a miner took and the evidence available at the time. Staff decide whether a pattern warrants a closer look.
 
@@ -11,7 +11,7 @@ Lux will bring three parts of a mining investigation together. Calcite controls 
 | Stage | What changes for the server | What has to work first |
 | --- | --- | --- |
 | Observer · available in source | Lux keeps a short mining trail for each active survival miner. | Builds against the [pinned SDK](README.md#build-and-test). Live server verification remains open. |
-| Evidence · private preview | Connect direct harvests to the ore or terrain Calcite presented to that player. Start in observation mode with no staff alerts. | A compatible host and SDK, reliable history and a way to detect incomplete records. |
+| Evidence · preview | Connect direct harvests to the ore or terrain Calcite presented to that player. Start in observation mode with no staff alerts. | A compatible host and SDK, reliable history and a way to detect incomplete records. |
 | Detection · planned | Identify independent decoy approaches and unusual mining routes. Explain why a case qualifies or was discarded. | Compare simulated routes with real client captures and ordinary mining sessions. |
 | Investigation · planned | Staff get review alerts, suspicion profiles, event history and a private path replay. | Calibrated thresholds, restricted access, retention limits and reliable cleanup. |
 | Administration · planned | Operators configure protection, alerts, exemptions, language and monitoring in game. | Validated settings and clear reporting of which controls the host supports. |
