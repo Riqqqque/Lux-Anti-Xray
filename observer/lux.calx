@@ -6,7 +6,7 @@ import calcite.kit.{config_table, toml_str_at, toml_bool_at, toml_int_at, Event,
 import history.{Snapshot, consume}
 import std.nbt.{Tag}
 
-@plugin(id: "lux_antixray", name: "Lux Anti-X-ray", version: "0.3.0", api: "1.6")
+@plugin(id: "lux_antixray", name: "Lux Anti-X-ray", version: "0.3.1", api: "1.9")
 pub struct Lux {
     rules: Rules
     preferences: Preferences
@@ -156,7 +156,7 @@ struct Settings {
 
 fn settings(ctx: RegionCtx) -> Settings ! Text {
     let unavailable = Text.parse("<red>Visibility settings are unavailable on this host.")
-    let ok(raw) = ctx.mining_visibility_settings() else fail Text.parse("<red>Check the mining_observer grant and the paired server build.")
+    let ok(raw) = ctx.mining_visibility_settings() else fail Text.parse("<red>Check the mining_observer grant and the server version.")
     let ok(Tag.Compound(m)) = one_tag(raw) else fail unavailable
     if (not m.contains("version") or m["version"] != Tag.Int(1)) { fail unavailable }
     let Tag.Byte(enabled) = m.find("enabled") else fail unavailable

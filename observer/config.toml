@@ -1,6 +1,6 @@
 # Lux Anti-X-ray | Staff review
 # Edit plugins/lux_antixray/config.toml, then run this in the server console
-# calcite plugin reload lux_antixray
+# plugin reload lux_antixray
 # Check the log and reopen /lux menu > Server Limits to verify your changes.
 # Use whole numbers and unquoted true or false. Unknown keys are rejected.
 # These options affect staff review only. Calcite controls ore hiding, fake

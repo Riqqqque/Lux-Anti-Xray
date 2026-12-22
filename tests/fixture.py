@@ -3,6 +3,7 @@ import argparse
 from contextlib import closing
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -22,20 +23,15 @@ STAFF, MINER = "LuxStaff", "LuxMiner"
 ID = "lux_antixray"
 
 
-def prepare(kit, plugin, eula, grants, deep):
+def prepare(server, plugin, eula, policy, strict, deep):
     if "eula=true" not in eula.read_text(encoding="utf-8-sig").splitlines():
         raise ValueError("Supply an existing, accepted test server EULA file")
-    kit_id = hashlib.sha256((kit / "manifest.json").read_bytes()).hexdigest()
-    if kit_id != "4e61ef1ee76b37512cda89e4c03c5c2d7431541596fd43bf36efd60f547700e8":
-        raise ValueError("Unexpected mining observer kit")
-    manifest = json.loads((kit / "manifest.json").read_text(encoding="utf-8-sig"))
     for name in ("calcite.exe", "wasmtime.dll"):
-        with (kit / name).open("rb") as source:
-            if hashlib.file_digest(source, "sha256").hexdigest() != manifest["files"][name]:
-                raise ValueError("Mismatched kit file " + name)
+        with (server / name).open("rb") as source:
+            print(name, hashlib.file_digest(source, "sha256").hexdigest(), flush=True)
     metadata = tomllib.loads((plugin / "plugin.toml").read_text(encoding="utf-8-sig"))
     if metadata["id"] != ID or not {"mining_observer", "visibility_control"} <= set(metadata["capabilities"]):
-        raise ValueError("Expected the observer preview build of Lux Anti-X-ray")
+        raise ValueError("Expected the observer build of Lux Anti-X-ray")
     BUILD.mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="fixture-", dir=BUILD))
     print("Fixture:", work, flush=True)
@@ -46,9 +42,9 @@ def prepare(kit, plugin, eula, grants, deep):
     with zipfile.ZipFile(dest) as packed:
         assert sorted(packed.namelist()) == ["plugin.toml", "plugin.wasm"]
         assert all(packed.read(n) == (plugin / n).read_bytes() for n in packed.namelist())
-    if grants:
+    if policy:
         (dest.parent / "capabilities.toml").write_text(
-            f'[plugins.{ID}]\ngrant = {json.dumps(grants)}\n', encoding="utf-8")
+            f'[plugins.{ID}]\n{policy}\n', encoding="utf-8")
     shutil.copyfile(eula, work / "eula.txt")
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -70,7 +66,8 @@ network-compression-threshold=-1
 view-distance=3
 simulation-distance=3
 """, encoding="utf-8")
-    (work / "calcite.properties").write_text("""auto-update=off
+    (work / "calcite.properties").write_text(f"""auto-update=off
+require-trusted-plugins={str(strict).lower()}
 heartbeat=false
 chunk-workers=1
 hide-ores=true
@@ -344,7 +341,7 @@ def config_checks(staff, miner, console, config, log):
     def reload(text, result):
         offset = log.stat().st_size
         config.write_text(text, encoding="utf-8")
-        console.write(f"calcite plugin reload {ID}\n".encode())
+        console.write(f"plugin reload {ID}\n".encode())
         console.flush()
 
         def output():
@@ -582,22 +579,28 @@ def exercise(port, console, no_grant, config, log, check_config, no_rays, deep):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("kit", "plugin", "eula"):
+    for name in ("server", "plugin", "eula"):
         parser.add_argument("--" + name, type=Path, required=True)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--no-grant", action="store_true")
     mode.add_argument("--config", action="store_true", help="Exercise config reload and rejection")
-    mode.add_argument("--no-rays", action="store_true", help="Grant observation without ray control")
+    mode.add_argument("--no-rays", action="store_true", help="Deny ray control and keep observation")
     mode.add_argument("--evidence", action="store_true", help="Measure live decoy attribution deep in solid stone")
     args = parser.parse_args()
-    kit = args.kit.resolve()
-    grants = [] if args.no_grant else ["mining_observer"] if args.no_rays else ["mining_observer", "visibility_control"]
-    work, port = prepare(kit, args.plugin, args.eula, grants, args.evidence)
+    server = args.server.resolve()
+    # Reload and evidence runs use Calcite's default, which grants what a plugin requests.
+    strict = not (args.config or args.no_rays or args.evidence)
+    policy = 'deny = ["visibility_control"]' if args.no_rays else ""
+    if strict and not args.no_grant:
+        policy = 'grant = ["mining_observer", "visibility_control"]'
+    work, port = prepare(server, args.plugin, args.eula, policy, strict, args.evidence)
     log = work / "fixture.log"
+    # A Calcite CI build runs its test suites unless it is told to act as the server.
+    env = dict(os.environ, CALCITE_CI_ROLE="server")
     flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
     with log.open("wb") as output:
-        host = subprocess.Popen([str(kit / "calcite.exe")], cwd=work, stdin=subprocess.PIPE,
-                                stdout=output, stderr=subprocess.STDOUT, creationflags=flags)
+        host = subprocess.Popen([str(server / "calcite.exe")], cwd=work, stdin=subprocess.PIPE,
+                                stdout=output, stderr=subprocess.STDOUT, creationflags=flags, env=env)
         try:
             deadline = time.monotonic() + 50
             while time.monotonic() < deadline:

@@ -13,9 +13,9 @@ The planned plugin will use Calcite’s realistic fake veins and cave raycasting
 
 The [full roadmap](ROADMAP.md) covers suspicion profiles, private path replay, the administration menu, adaptive protection, performance testing and the server changes each feature needs. Normal world generation stays unchanged. Staff retain responsibility for moderation.
 
-## Lux 0.3.0 observer preview
+## Lux 0.3.1 observer preview
 
-[Lux 0.3.0](observer/README.md) adds a staff menu, recent mining reports, decoy evidence, staff-only trail markers and a short strict raycasting control. **You cannot run it on a public Calcite build.** It needs server hooks from a private development build that has not been released. The source is here for review and early feedback. The rest of this page describes 0.1.0, which builds against stock Calcite.
+[Lux 0.3.1](observer/README.md) adds a staff menu, recent mining reports, decoy evidence, staff-only trail markers and a short strict raycasting control. It needs plugin API 1.9 and the mining calls that Calcite merged in [commit 9c4f9005f](https://github.com/ellipog/calcite/commit/9c4f9005f0433c1ca1e29c6cb4b992e9f32a3a8c) on December 21, 2026. Older nightlies will not load it. There is no packaged Lux release yet, so you build it from source. The rest of this page describes 0.1.0, which builds against stock Calcite.
 
 ## What the observer does
 
