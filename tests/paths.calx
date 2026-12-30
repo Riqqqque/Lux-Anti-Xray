@@ -48,6 +48,8 @@ fn main() {
     let flat = route(100)
     let path = cuts(flat)
     assert(episode(path, fake(100, 1)))
+    assert(episode(path, fake(100, 1), 25))
+    assert(not episode(path, fake(100, 1), 24))
     for flags in 0..64 {
         var c = fake(100, 1)
         c.sparse = flags & 1 != 0

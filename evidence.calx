@@ -28,7 +28,7 @@ fn caused(cut: Cut, c: Correction) -> bool {
 
 // A straight tunnel can remove a fake six blocks away. Require a change
 // of course before approach and sustained mining away after correction.
-pub fn episode(path: List<Cut>, c: Correction) -> bool {
+pub fn episode(path: List<Cut>, c: Correction, window: i64 = 100) -> bool {
     if not c.sparse or not c.ground_only or not c.direct_actor or not c.changed_on_wire or not c.continuous or not c.isolated { return false }
     if c.group <= 0 or c.sent < 0 or c.changed <= c.sent { return false }
     let n = path.len()
@@ -38,7 +38,7 @@ pub fn episode(path: List<Cut>, c: Correction) -> bool {
         if not caused(pivot, c) { continue }
         let start = path[i - 5]
         let turn = path[i - 3]
-        if start.tick <= c.sent or pivot.tick - start.tick > 100 { return false }
+        if start.tick <= c.sent or pivot.tick - start.tick > window { return false }
         let dx = i64(turn.x) - i64(start.x)
         let dz = i64(turn.z) - i64(start.z)
         let ax = i64(pivot.x) - i64(turn.x)
@@ -56,7 +56,7 @@ pub fn episode(path: List<Cut>, c: Correction) -> bool {
         for j in (i + 1)..n {
             let sample = path[j]
             let d = distance(sample, c.target)
-            if sample.tick - c.changed > 100 or d < previous { return false }
+            if sample.tick - c.changed > window or d < previous { return false }
             if d > previous and sample.tick - c.changed >= 10 { steps += 1 }
             previous = d
             if steps >= 3 { return true }

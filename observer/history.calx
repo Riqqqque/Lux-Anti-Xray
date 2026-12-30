@@ -6,6 +6,20 @@ import evidence.{Correction, episode}
 
 // Corrections waiting for later breaks. Each needs three, so few can overlap.
 const WAITING: usize = 8
+const MAX_CASES: usize = 8
+
+// Route coordinates are direct cuts only. The corrected site is private
+// deduplication metadata and must never be drawn as a destination.
+pub struct Incident {
+    pub seq: i64
+    pub tick: i64
+    pub group: i64
+    pub points: i64
+    pub route: List<Cut>
+    pub turn: usize = 2
+    pub pivot: usize = 5
+    site: Cut
+}
 
 // One immutable host snapshot, reduced on demand. Never join rows across
 // a missing interval or assume a nearby block change belongs to this miner.
@@ -13,6 +27,9 @@ pub struct Snapshot {
     pub seq: i64 = 0
     pub tick: i64 = 0
     pub partial: bool = false
+    // Sequence immediately before this uninterrupted segment. A rolling
+    // 128-row window is safe when it still overlaps the previous poll.
+    pub boundary: i64 = 0
     pub mined: i32 = 0
     pub secondary: i32 = 0
     pub excluded: i32 = 0
@@ -30,6 +47,15 @@ pub struct Snapshot {
     // The earlier block is known, but the host never said if it was fake.
     pub unsorted: i32 = 0
     pub patterns: i32 = 0
+    pub turns: i32 = 0
+    pub reversals: i32 = 0
+    pub branches: i32 = 0
+    pub discoveries: i32 = 0
+    pub exposed: i32 = 0
+    pub ores: List<u32> = []
+    pub episodes: List<Incident> = []
+    deposits: List<Cut> = []
+    reveals: List<Cut> = []
     waiting: List<Correction> = []
     solved: List<i64> = []
     pub path: List<Cut> = []
@@ -99,29 +125,105 @@ fn attribute(s: mut Snapshot, m: LinkedMap<String, Tag>, old: Tag, now: Tag, ses
         }
     }
     if s.waiting.len() == WAITING { _ = s.waiting.remove(0) }
-    let kept = whole(before, "chunk_packet") == whole(after, "chunk_packet")
+    let kept = whole(before, "chunk_packet") > 0 and whole(before, "chunk_packet") == whole(after, "chunk_packet")
     s.waiting.push(Correction { group: group, cause: c, target: t, sent: whole(before, "tick"), changed: when,
         sparse: true, ground_only: true, direct_actor: true, changed_on_wire: true, continuous: kept, isolated: alone })
 }
 
-fn settle(s: mut Snapshot) {
+// Only retain cuts within the qualifying episode. Mark the turn and the
+// direct harvest that caused the correction, never the fake block itself.
+fn capture(s: mut Snapshot, c: Correction) {
+    for i in 5..s.path.len() {
+        let cut = s.path[i]
+        if distance(cut, c.cause) != 0 or cut.tick > c.changed or c.changed - cut.tick > 1 { continue }
+        if cut.op > 0 and c.cause.op > 0 and cut.op != c.cause.op { continue }
+        var route = s.path[(i - 5)..].copy()
+        if route.len() < 9 { return }
+        // A genuine deposit offered an alternative reason to turn.
+        for p in route {
+            if (p.state == 1 or p.state == 4) and (distance(p, c.target) <= 6 or distance(p, cut) <= 3) { return }
+        }
+        for ore in s.reveals {
+            if distance(ore, c.target) <= 6 or distance(ore, cut) <= 3 { return }
+        }
+        route[2].state = 2
+        route[5].state = 3
+        s.episodes.push(Incident { seq: s.seq, tick: c.changed, group: c.group, points: 20, route: route, site: c.target })
+        return
+    }
+}
+
+fn settle(s: mut Snapshot, window: i64) {
     var left = List<Correction>()
-    for c in s.waiting {
-        if episode(s.path, c) {
+    for c in s.waiting.copy() {
+        if episode(s.path, c, window) {
             s.patterns += 1
             s.solved.push(c.group)
+            capture(mut s, c)
         } else { left.push(c) }
     }
     s.waiting = left
 }
 
-pub fn consume(s: mut Snapshot, row: Tag, pause_ticks: i64 = 100, step: i64 = 3, session: i64 = 0) -> bool {
+// Counts describe context. Route geometry, ore density and speed alone
+// never contribute points. Vertical cuts do not count as horizontal turns.
+fn geometry(s: mut Snapshot, cut: Cut) {
+    let n = s.path.len()
+    if n < 2 { return }
+    let a = s.path[n - 2]
+    let b = s.path[n - 1]
+    let dx = i64(b.x) - i64(a.x)
+    let dz = i64(b.z) - i64(a.z)
+    let x = i64(cut.x) - i64(b.x)
+    let z = i64(cut.z) - i64(b.z)
+    if dx * x + dz * z < 0 { s.reversals += 1 }
+    if dx * z != dz * x { s.turns += 1 }
+    // A new cut next to an older tunnel segment can mark a return to a
+    // branch. Ignore the last two cuts and consecutive vertical pairs.
+    for i in 0..(n - 2) {
+        if distance(cut, s.path[i]) == 1 and cut.y == s.path[i].y {
+            s.branches += 1
+            break
+        }
+    }
+}
+
+fn real_ore(image: LinkedMap<String, Tag>, ores: List<u32>) -> bool {
+    let Tag.Int(id) = image.find("state") else return false
+    return id > 0 and ores.contains(u32.wrap(id)) and image.contains("kind") and image["kind"] == Tag.String("real")
+}
+
+// Group adjacent presentations before counting. A player can see only
+// part of a vein, so this is a conservative site count, never a drop count.
+fn discovery(s: mut Snapshot, m: LinkedMap<String, Tag>, cut: Cut) -> u32 {
+    let Tag.Compound(image) = m.find("current") else return 0
+    if not real_ore(image, s.ores) { return 0 }
+    let sent = whole(image, "tick")
+    if sent <= 0 or sent > cut.tick { return 0 }
+    for other in s.deposits {
+        if distance(other, cut) <= 6 { return 0 }
+    }
+    s.deposits.push(cut)
+    for reveal in s.reveals {
+        if distance(reveal, cut) == 0 and reveal.tick == sent {
+            s.discoveries += 1
+            return 1
+        }
+    }
+    s.exposed += 1
+    return 4
+}
+
+pub fn consume(s: mut Snapshot, row: Tag, pause_ticks: i64 = 100, step: i64 = 3, session: i64 = 0, window: i64 = 100) -> bool {
     let Tag.Compound(m) = row else return false
     let Tag.Long(seq) = m.find("seq") else return false
     let Tag.Long(tick) = m.find("tick") else return false
     let Tag.String(kind) = m.find("type") else return false
     if seq <= s.seq or tick < s.tick { return false }
-    if seq - s.seq != 1 or kind == "invalidated" { s = Snapshot { partial: true } }
+    if seq - s.seq != 1 or kind == "invalidated" {
+        let boundary = if kind == "invalidated" { seq } else { seq - 1 }
+        s = Snapshot { partial: true, boundary: boundary, ores: s.ores.copy() }
+    }
     s.seq = seq
     s.tick = tick
     if kind == "invalidated" { return true }
@@ -140,6 +242,13 @@ pub fn consume(s: mut Snapshot, row: Tag, pause_ticks: i64 = 100, step: i64 = 3,
         if not changed(old, now, tick) { return true }
         let Tag.String(next) = image.find("kind") else return false
         if next == "real" and (m.contains("restored") and m["restored"] == Tag.Byte(1)) { s.restored += 1 }
+        if real_ore(image, s.ores) and session != 0 and whole(m, "actor") == session and m.contains("cause") and m["cause"] == Tag.String("direct") and m.contains("secondary") and m["secondary"] == Tag.Byte(0) {
+            if let Tag.Compound(before) = old {
+                if before.contains("kind") and before["kind"] == Tag.String("concealed") and whole(before, "chunk_packet") > 0 and whole(before, "chunk_packet") == whole(image, "chunk_packet") {
+                    s.reveals.push(Cut { tick: whole(image, "tick"), op: 0, x: pos[0], y: pos[1], z: pos[2] })
+                }
+            }
+        }
         if (next == "real" or next == "concealed") and sparse(old) {
             s.corrections += 1
             attribute(mut s, m, old, now, session)
@@ -164,7 +273,7 @@ pub fn consume(s: mut Snapshot, row: Tag, pause_ticks: i64 = 100, step: i64 = 3,
         if id <= 0 or (not m.contains("origin") or m["origin"] != Tag.Long(id)) { return false }
         op = id
     } else if m.contains("origin") or m.contains("op") { return false }
-    let cut = Cut { tick: tick, op: op, x: pos[0], y: pos[1], z: pos[2] }
+    var cut = Cut { tick: tick, op: op, x: pos[0], y: pos[1], z: pos[2] }
     if not s.path.is_empty() {
         let prev = s.path[s.path.len() - 1]
         if tick - prev.tick > pause_ticks or distance(prev, cut) > step {
@@ -173,8 +282,106 @@ pub fn consume(s: mut Snapshot, row: Tag, pause_ticks: i64 = 100, step: i64 = 3,
         }
     }
     s.mined += 1
+    geometry(mut s, cut)
+    let marker = discovery(mut s, m, cut)
+    cut.state = marker
     if s.path.len() == LIMIT { _ = s.path.remove(0) }
     s.path.push(cut)
-    if not s.waiting.is_empty() { settle(mut s) }
+    if not s.waiting.is_empty() { settle(mut s, window) }
     return true
+}
+
+// Session format: seq, correction tick, group, private site xyz, operation,
+// point count, then (tick, x, y, z, marker) for each direct cut. Bound both
+// decoding and storage. Recompute points on read so idle profiles decay too.
+const HEADER: usize = 8
+const STRIDE: usize = 5
+
+fn weight(tick: i64, now: i64, retention: i64) -> i64 {
+    if tick < 0 or tick > now or retention <= 0 or now - tick >= retention { return 0 }
+    // Four quarters: 20, 15, 10, 5. Three recent independent approaches
+    // can cross 50. A single episode can never trigger a default alert.
+    let quarter = (retention / 4).max(1)
+    return 20 - ((now - tick) / quarter).min(3) * 5
+}
+
+pub fn cases(rows: List<i64>, now: i64, retention: i64) -> List<Incident> {
+    var out = List<Incident>()
+    var i = 0usize
+    if rows.len() > MAX_CASES * (HEADER + STRIDE * LIMIT) { return [] }
+    while i < rows.len() {
+        if rows.len() - i < HEADER or rows[i + 7] < 9 or rows[i + 7] > i64.wrap(LIMIT) { return [] }
+        let n = usize.wrap(rows[i + 7])
+        let end = i + HEADER + n * STRIDE
+        if end > rows.len() or rows[i] <= 0 or rows[i + 2] <= 0 or out.len() >= MAX_CASES { return [] }
+        let tick = rows[i + 1]
+        let points = weight(tick, now, retention)
+        if points > 0 {
+            let site = Cut { tick: tick, op: 0, x: i32.wrap(rows[i + 3]), y: i32.wrap(rows[i + 4]), z: i32.wrap(rows[i + 5]) }
+            var route = List<Cut>()
+            for j in 0..n {
+                let k = i + HEADER + j * STRIDE
+                if rows[k] < 0 or rows[k] > now or rows[k + 4] < 0 or rows[k + 4] > 4 { return [] }
+                let op = if j == 5 { rows[i + 6] } else { 0i64 }
+                route.push(Cut { tick: rows[k], op: op, x: i32.wrap(rows[k + 1]), y: i32.wrap(rows[k + 2]), z: i32.wrap(rows[k + 3]), state: u32.wrap(rows[k + 4]) })
+            }
+            if route[2].state != 2 or route[5].state != 3 { return [] }
+            out.push(Incident { seq: rows[i], tick: tick, group: rows[i + 2], points: points, route: route, site: site })
+        }
+        i = end
+    }
+    return out
+}
+
+pub fn score(rows: List<i64>, now: i64, retention: i64) -> i64 {
+    var total = 0i64
+    for incident in cases(rows, now, retention) {
+        total += incident.points
+    }
+    return total.min(100)
+}
+
+fn independent(held: List<Incident>, candidate: Incident) -> bool {
+    let pivot = candidate.route[candidate.pivot]
+    for prior in held {
+        let cause = prior.route[prior.pivot]
+        if prior.seq >= candidate.seq or prior.tick >= candidate.tick or prior.group == candidate.group { return false }
+        if pivot.op > 0 and pivot.op == cause.op { return false }
+        if distance(pivot, cause) == 0 or distance(prior.site, candidate.site) < 12 { return false }
+    }
+    return true
+}
+
+pub fn update_cases(rows: mut List<i64>, s: Snapshot, now: i64, retention: i64, after: i64 = 0, since: i64 = 0) -> i64 {
+    // A journal gap breaks the route inside consume. Already completed
+    // episodes remain independent until expiry or a new sequence space.
+    if after > 0 and s.seq < after { rows.clear() }
+    var held = cases(rows, now, retention)
+    var added = 0i64
+    for candidate in s.episodes {
+        if candidate.route.is_empty() or candidate.route[0].tick < since or candidate.seq <= after or weight(candidate.tick, now, retention) <= 0 { continue }
+        if not independent(held, candidate) { continue }
+        if held.len() == MAX_CASES { _ = held.remove(0) }
+        held.push(candidate.copy())
+        added += 1
+    }
+    rows.clear()
+    for incident in held {
+        rows.push(incident.seq)
+        rows.push(incident.tick)
+        rows.push(incident.group)
+        rows.push(i64(incident.site.x))
+        rows.push(i64(incident.site.y))
+        rows.push(i64(incident.site.z))
+        rows.push(incident.route[incident.pivot].op)
+        rows.push(i64.wrap(incident.route.len()))
+        for cut in incident.route {
+            rows.push(cut.tick)
+            rows.push(i64(cut.x))
+            rows.push(i64(cut.y))
+            rows.push(i64(cut.z))
+            rows.push(i64(cut.state))
+        }
+    }
+    return added
 }

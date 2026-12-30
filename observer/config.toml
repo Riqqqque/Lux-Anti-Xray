@@ -8,7 +8,7 @@
 
 # Short title in chat and the chest. Use 1 to 20 bytes of plain text.
 # This has no effect on /lux, permissions or the plugin directory.
-display_name = "Anti-X-ray"
+display_name = "Anti-X-Ray"
 
 [trail]
 # Allow staff to request a private burst of markers from the menu or /lux path.
@@ -37,6 +37,6 @@ max_step_blocks = 3    # 1 to 8 blocks, adding the X, Y and Z distances
 [strict_rays]
 # Let staff with lux_antixray.strict tighten ray checks for one player. Calcite
 # then stops revealing ore ahead of that player's movement. It needs raycasting
-# and the visibility_control grant. Lux never applies this on its own.
+# and the visibility_control grant. Automatic requests also need Adaptive Rays enabled in Review Settings.
 enabled = true
 seconds = 30           # 1 to 60 seconds before the normal checks return

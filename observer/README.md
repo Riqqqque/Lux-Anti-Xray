@@ -1,10 +1,25 @@
-# Lux Anti-X-ray 0.3.1 · Observer preview
+# Lux Anti-X-ray 0.4.0
 
-This standalone WebAssembly plugin gives staff recent mining reports, personal trail controls and a read-only view of Calcite’s ore visibility settings. It needs Calcite at [commit 9c4f9005f](https://github.com/ellipog/calcite/commit/9c4f9005f0433c1ca1e29c6cb4b992e9f32a3a8c) or later, which has plugin API 1.9, on Minecraft Java 26.4.1, protocol 779. Nightlies from before December 22, 2026 are too old. There is no packaged Lux release yet. The original stock 0.1.0 source and build are separate.
+Lux is a staff review plugin for Minecraft Java 26.4.1 (protocol 779). It targets [Calcite API 1.26](https://github.com/ellipog/calcite/commit/8dcfb4828d181f786813fa9243d5e788090760f9). The original 0.1.0 recorder is a separate build. Lux leaves world generation and server ore settings alone. Staff decide what to do with the evidence. Lux never punishes a player.
 
-**Staff review only.** Lux never scores or punishes a player and never changes world generation. It reports what the host queued, which cannot prove what a miner saw. The one control, Strict Rays, is a short precaution that a staff member starts by hand.
+## Server setup
 
-**Decoy evidence is new and only tested with automated clients.** The host records which decoy a dig removed when it can establish what that player was sent. It linked a removal at all 120 sites of our flat-world fixture on the build that preceded API 1.9, and at all 8 sites of one run on the merged version. Real miners and generated terrain are untested. When the host is unsure, the record stays unknown. Read **Not Enough Data** as exactly that. It never clears a player.
+Operators and staff with both `lux_antixray.inspect` and `lux_antixray.manage` receive a private report when they join. Run `/lux` to check again. The first ON/OFF value shows whether Calcite hides ores. Detection, Staff Alerts and Adaptive Rays are separate Lux switches.
+
+Lux suggests changes to `calcite.properties` when needed. Use `hide-ores=true` for buried ores, `hide-ores-decoys=veins` for detection and `hide-ores-raycast=true` for cave walls. Restart Calcite after editing the file. Lux never changes these properties.
+
+## First investigation
+
+1. Run `/lux` to check concealment. The detector needs realistic vein decoys. The server operator controls them in Calcite.
+2. Open `/lux settings` and enable Detection. Scoring, Staff Alerts and Adaptive Rays start off. Each switch is independent, and the last two require active detection to have an effect.
+3. Use `/lux menu Alex` and select Investigations. Review a numbered episode or browse nearby players. Use `/lux investigate Alex` for the latest episode, or append its number, starting with 1 for the oldest. Stand near the route. Only the investigator receives markers. Each step has a text label. Use `/lux stop` to end playback.
+4. Dismiss Case clears all retained episodes for that miner after confirmation. Review Settings on the miner's menu can exempt them from automatic analysis. Staff can still inspect the server's recent journal.
+
+The score is a review priority. Each independent approach is worth 20 points and loses five each quarter of the retention period. Lux retains up to eight episodes per connected miner in the current world. The default lifetime is 15 minutes of server ticks. Change it in Review Settings. Disconnects, world changes and a reset of the journal sequence can end a case early. A gap interrupts the current route without deleting independent completed episodes. The Missed counter includes journal gaps and invalidations, including teleports. It is not a count of lost blocks. Pattern Window limits each leg of a turn to 2, 3, 5, 8 or 10 seconds, with a default of 5. A missing record is inconclusive. The same vein, operation or nearby site cannot produce a second score while retained.
+
+Alerts start at 50 points by default, group later episodes for 60 seconds, and offer an editable investigation command. Set a personal minimum of 50, 75 or 90 or mute alerts. Automatic Strict Rays can request a time-limited lease on a new qualifying episode at or above the threshold. Manual requests take precedence. The server must support the request. Neither control can change the ore settings.
+
+All permissions default to operators. Grant `lux_antixray.inspect` for basic reports and add `.investigate` for playback and dismissal, `.alerts` for notifications, `.manage` for policy and exemptions or `.strict` for ray controls, using the same `lux_antixray` prefix. Changing adaptive protection requires both management and strict rights. Keep saved plugin data with the world backup. Policy, exemptions, alert and language preferences survive restarts. Case coordinates stay in session records.
 
 ## Staff commands
 
@@ -13,6 +28,11 @@ Use an in-game account with `lux_antixray.inspect`. The permission defaults to o
 | Command | Result |
 | --- | --- |
 | `/lux` | Effective concealment, decoy mode and raycasting |
+| `/lux settings` | Manage automatic review, alerts, thresholds, retention and adaptive rays |
+| `/lux language` | Cycle between client language, English and Spanish |
+| `/lux alerts` | Cycle your alert filter |
+| `/lux investigate <player> [episode]` | Replay recent evidence privately |
+| `/lux stop` | End playback |
 | `/lux help` | Editable command suggestions |
 | `/lux inspect <player>` | Direct survival harvests, starts, aborts, secondary breaks, excluded harvests, sparse corrections and restored states |
 | `/lux <player>` | Short inspection form. Use the explicit form if a name matches a subcommand. |
@@ -24,20 +44,21 @@ Use an in-game account with `lux_antixray.inspect`. The permission defaults to o
 
 ## Staff menu
 
-Open `/lux menu Alex` to review Alex. The chest title defaults to **Anti-X-ray**. Click the header or bottom-center crystals to refresh. The bottom-left arrow returns to the same player.
+Type `/lux ` and press Tab for available commands. Continue typing to complete online player names, trail options, ray controls or recent episode numbers.
 
-| Menu item | What to look for |
+Open `/lux menu` to start with yourself or `/lux menu Alex` to review Alex. The header shows the selected miner. Click it or the bottom-center crystals to refresh. Use the bottom-left arrow to go back.
+
+| Dashboard | What to do |
 | --- | --- |
-| Ore Protection | Which forms of concealment Calcite has enabled. The server controls these settings. |
-| Mining Activity | Compare attempts, direct survival breaks, plugin-driven breaks and visibility changes. Check the history label first. |
-| Server Statistics | Look for visibility checks cut short by the ray budget. Counts and time cover the server as a whole. |
-| Decoy Evidence | Compare fake vein changes linked to this player's own digs with those from other or unknown causes. **No Earlier Record** counts nearby changes with no remembered image. **Type Not Recorded** counts those where the host knew the block but not whether it was fake. |
-| Strict Rays | Stop Calcite revealing ore ahead of this player's movement for a short time. Refresh to confirm the change. Shown only with `lux_antixray.strict` and the `visibility_control` capability. |
-| Mining Trail | Close the menu and show markers only to you. Markers identify block centers. They cannot reconstruct the player's exact movement. |
-| My Trail | Left-click to advance through the available values. Right-click goes back. Each setting wraps around and includes the exact server cap. Select **Use Server Defaults** to reset all three. |
-| Server Limits | Check the active limits after a reload. Only the config file can change them. |
-| Review Guide | Learn why a correction might appear alongside a restoration and what to check before acting. |
-| Command Help | Close the chest and send editable shortcuts to chat. Select one, edit the name and press Enter to run it. |
+| Protection Status | Check whether Calcite hides ores. Open it to see fake veins and raycasting. Run `/lux` for setup advice. |
+| Suspicious Players | Find accessible miners in your world whose recent score meets the server threshold. Select a name to review the evidence. Your personal alert minimum does not filter this list. |
+| All Players | Select an accessible player in this world, even if their score is zero. |
+| Investigations | Review the selected miner. Click an episode to replay it, or use Mining Trail to see recent breaks. Mining Activity, Decoy Evidence and Strict Rays are here too. |
+| Settings | Manage detection, alerts, thresholds and exemptions. Staff Options controls your language and personal alerts. My Trail controls marker count, radius and age. Server Limits shows the configured caps. |
+| Statistics | Check the time and memory used by Calcite to hide blocks across the server. |
+| How It Works | Learn how to evaluate a route. Command Help sends editable shortcuts to chat. |
+
+If the list is empty, first check Detection in Settings. Mining toward a single fake vein may produce no episode. Inspect recent breaks under Investigations and look for repeated changes of direction when fake ore disappears. A score alone cannot establish intent.
 
 ## Configure Lux
 
@@ -47,7 +68,7 @@ The host fills missing settings and preserves existing values and comments. Lux 
 
 | Key | Default | Accepted values and effect |
 | --- | --- | --- |
-| `display_name` | `"Anti-X-ray"` | 1–20 UTF-8 bytes of plain text, no surrounding spaces or formatting codes. Changes the status and chest title. |
+| `display_name` | `"Anti-X-Ray"` | 1–20 UTF-8 bytes of plain text, no surrounding spaces or formatting codes. Changes the status and chest title. |
 | `trail.enabled` | `true` | Set to `false` to disable markers from both the menu and chat. Reports stay available. |
 | `trail.allow_partial` | `true` | Show the retained segment with a Partial warning. Set to `false` to block incomplete trails. |
 | `trail.max_points` | 24 | 1–24 eligible locations per request, newest first. |
@@ -76,11 +97,11 @@ A **Turn-Away Pattern** needs a linked change plus the path around it. The miner
 
 Calcite normally reveals ore slightly ahead of a moving player. Strict Rays turns off that prediction for one player. Hidden blocks, decoys and the server's own settings stay the same, so protection never gets weaker. Ore in open caves may appear a moment late for them.
 
-The request ends after the configured time, on a world change, on disconnect or when Lux reloads. It needs raycasting on the server. Another plugin's request is never replaced. Each request and release is written to the server log with both names.
+The request ends after the configured time, on a world change, on disconnect or when Lux reloads. It needs raycasting on the server. Another plugin's request is never replaced. Each manual request and release is written to the server log with both names.
 
 ## Build and test
 
-Use Python 3.12, Calx nightly 202612201104 at a0c585549dca and wasm-ld on PATH. Run in PowerShell at the repository root. Set `$repo` to a Calcite checkout that contains commit 9c4f9005f, `$server` to a folder with `calcite.exe` and `wasmtime.dll` from that commit or later, and `$eula` to an existing accepted test server EULA file.
+Use Python 3.12, Calx nightly 202612252353 at 55c20296bf1a and wasm-ld on PATH. Run in PowerShell at the repository root. Set `$repo` to a Calcite checkout that contains commit 8dcfb482, `$server` to a folder with `calcite.exe` and `wasmtime.dll` from that commit or later, and `$eula` to an existing accepted test server EULA file.
 
 ```powershell
 $calx = (Get-Command calx -CommandType Application).Source
@@ -91,9 +112,10 @@ python -B tests/fixture.py --server $server --plugin build/observer/lux_antixray
 python -B tests/fixture.py --server $server --plugin build/observer/lux_antixray --eula $eula --no-grant
 python -B tests/fixture.py --server $server --plugin build/observer/lux_antixray --eula $eula --no-rays
 python -B tests/fixture.py --server $server --plugin build/observer/lux_antixray --eula $eula --evidence
+python -B tests/fixture.py --server $server --plugin build/observer/lux_antixray --eula $eula --restart
 ```
 
-The build takes the SDK from the pinned commit and checks its tree, then compiles in release mode and verifies both archive members. A debug module exhausted the default callback budget at 128 records. The Windows fixture uses two local protocol clients, a loopback-only offline test world, a whitelist and a synthetic operator. It saves and stops the server, verifies the port closed and keeps the temporary world under the ignored build directory.
+The build takes the SDK from the pinned commit and checks its tree, then compiles in release mode and verifies the manifest, Wasm module and Store description. A debug module exhausted the default callback budget at 128 records. The Windows fixture uses two local protocol clients, a loopback-only offline test world, a whitelist and a synthetic operator. It saves and stops the server, verifies the port closed and keeps the temporary world under the ignored build directory.
 
 For a separate private test, place only `build/observer/lux_antixray.calcite` under the server’s `plugins/` directory. Remove duplicate copies of the same ID.
 
@@ -117,4 +139,9 @@ To test native concealment, set `hide-ores=true`, `hide-ores-decoys=veins` and `
 
 ## Remaining checks
 
-The automated fixture checks packet styling, estimated default-font widths, menu actions and live config changes. Three deliberately rejected config edits must produce the expected log errors while the prior settings keep working. The `--evidence` run digs planned routes through solid stone and compares each decoy that vanished on the client with the host's record. It fails if a site has no link, or if the mined rows differ from the digs that went through. It counts full Turn-Away Patterns without requiring them. About a third of sites form none, and Lux's rule for side arms is the suspected reason. The server can refuse a dig in a superflat chunk nobody has edited, so the run also prints refused digs. Real miners and generated terrain are untested. Human visual review, high concurrency, sustained performance and any false-positive rate remain open. Lux keeps no long-term case history.
+The automated fixture checks packet styling, estimated default-font widths, menu actions and live config changes. Three deliberately rejected config edits must produce the expected log errors while the prior settings keep working. The `--evidence` run digs planned routes through solid stone and compares each decoy that vanished on the client with the host's record. It checks attribution at each usable site, an alert after repeated independent approaches, automatic ray tightening, private playback and confirmed case dismissal. The run also checks neighboring unedited chunks and private playback. Automated clients cannot establish how often real miners will be flagged. Test generated terrain, ordinary branch mining, high concurrency and client rendering before relying on alerts.
+
+
+## Two-player comparison
+
+Use the same fixture arguments with `--traffic native`, `--traffic observer` or `--traffic review`. The first omits Lux. The second loads Lux with automatic scoring off. The third enables detection and staff alerts. Use `--decoys veins` or `--decoys full`, and add `--without-rays` to disable raycasting. Each mode has its own disposable loopback world. Two protocol clients mine 60 adjacent blocks each with accelerated tools. The fixture checks the resulting block updates and records the server's last ten seconds of tick times, wire bytes, process CPU time and final working set. A fresh process has a different decoy key even with a fixed world seed. Each run is a short sample and cannot establish a real-player false alert rate or frame rate.

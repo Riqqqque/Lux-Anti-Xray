@@ -1,10 +1,11 @@
-"""Build the 0.1.0 trail recorder or the 0.3.1 observer against a pinned Calcite SDK."""
+"""Build the 0.1.0 trail recorder or the 0.4.0 observer against a pinned Calcite SDK."""
 from pathlib import Path
 import argparse
 import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -13,7 +14,7 @@ import zipfile
 
 # Each target is a Calcite commit and the tree of its plugins/sdk folder.
 STOCK = ("39039facc6f4dc9e79e1ac3e01abc231efdebb88", "638e3afc178a43632ecadc7993f040ac227d4ec5")
-OBSERVER = ("9c4f9005f0433c1ca1e29c6cb4b992e9f32a3a8c", "83f080df14abe2cd91e3d63f6778b52fa2c60303")
+OBSERVER = ("8dcfb4828d181f786813fa9243d5e788090760f9", "649cd418f8565deafa89aaaacc015e9d25aa885f")
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -41,11 +42,11 @@ def stage_observer(repo, work):
     src = ROOT / "observer"
     metadata = (src / "plugin.toml").read_bytes()
     plugin = tomllib.loads(metadata.decode("utf-8"))
-    if (plugin["id"] != "lux_antixray" or plugin["version"] != "0.3.1"
-            or plugin["api_version"] != "1.9" or not {"mining_observer", "visibility_control"} <= set(plugin["capabilities"])):
-        raise SystemExit("Expected Lux Anti-X-ray 0.3.1 with its two mining capabilities on API 1.9")
+    if (plugin["id"] != "lux_antixray" or plugin["version"] != "0.4.0"
+            or plugin["api_version"] != "1.26" or not {"mining_observer", "visibility_control"} <= set(plugin["capabilities"])):
+        raise SystemExit("Expected Lux Anti-X-ray 0.4.0 with its two mining capabilities on API 1.26")
     project = (ROOT / "calx.toml").read_text(encoding="utf-8")
-    project = project.replace('version = "0.1.0"', 'version = "0.3.1"', 1)
+    project = project.replace('version = "0.1.0"', 'version = "0.4.0"', 1)
     config = tomllib.loads(project)
     if (config["package"]["version"] != plugin["version"]
             or config["dependencies"]["calcite"]["path"] != "build/sdk"):
@@ -59,6 +60,29 @@ def stage_observer(repo, work):
         "module defaults\n\npub fn template() -> String {\n    return String("
         + json.dumps(template, ensure_ascii=False) + ")\n}\n", encoding="utf-8", newline="\n")
     return metadata
+
+
+def neutral_paths(binary):
+    """Hide the build machine's folders in compiler source locations.
+
+    Keep every string the same length so no code or data offset moves.
+    """
+    def clean(match):
+        path = match.group()
+        tail = re.search(rb"/(?:sdk|src|std|runtime|expand/[0-9a-f]{32})/.*", path)
+        tail = tail.group() if tail else path[path.rindex(b"/"):]
+        tail = re.sub(rb"^/expand/[0-9a-f]{32}/", b"/generated/", tail)
+        return b"build" + b"/" * (len(path) - len(tail) - 5) + tail
+
+    data = binary.read_bytes()
+    fixed = re.sub(rb"(?:[A-Za-z]:|(?<![ -~]))/[ -~]*\.calx(?::\d+)*(?=\0)", clean, data)
+    if len(fixed) != len(data):
+        raise RuntimeError("Source path cleanup changed the binary layout")
+    for private in (Path.home(), ROOT):
+        for text in {str(private), private.as_posix()}:
+            if any(text.lower().encode(code) in fixed.lower() for code in ("utf8", "utf-16-le")):
+                raise RuntimeError(f"{binary.name} still contains a local path")
+    binary.write_bytes(fixed)
 
 
 def main(repo, calx, observer=None):
@@ -75,6 +99,8 @@ def main(repo, calx, observer=None):
         profile = ["--release"] if observer else []
         subprocess.run([calx, "build", *profile, "--target", "wasm32", "--safe-only",
                         "lux.calx", "-o", "plugin.wasm"], cwd=work, check=True)
+        if observer:
+            neutral_paths(work / "plugin.wasm")
         binary = (work / "plugin.wasm").read_bytes()
         if binary[:8] != b"\0asm\1\0\0\0":
             raise SystemExit("Invalid Wasm header")
@@ -94,6 +120,8 @@ def main(repo, calx, observer=None):
             env = dict(os.environ, CALCITE_CI_ROLE="server")
             bundle = work / "lux_antixray"
             bundle.mkdir()
+            (bundle / "assets").mkdir()
+            files["assets/description.md"] = (ROOT / "store/description.md").read_bytes()
             for name, data in files.items():
                 (bundle / name).write_bytes(data)
             subprocess.run([server, "--pack-plugin", bundle.name], cwd=work, env=env, check=True)
@@ -111,7 +139,7 @@ def main(repo, calx, observer=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--observer", type=Path, metavar="SERVER", help="Build 0.3.1 and pack it with the server in this folder")
+    parser.add_argument("--observer", type=Path, metavar="SERVER", help="Build 0.4.0 and pack it with the server in this folder")
     parser.add_argument("repo", help="Calcite checkout that contains the pinned commit")
     parser.add_argument("calx", help="Calx executable")
     main(**vars(parser.parse_args()))

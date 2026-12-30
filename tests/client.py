@@ -19,7 +19,7 @@ ADVANCES = {ch: pixels for pixels, chars in (
     (2, "!',.:;i|"), (3, "•`l"), (4, ' "()*I[]t{}'), (5, "<>fk"), (7, "@~")
 ) for ch in chars}
 TITLE, VALUE, PROSE, HINT = "#64E3DE", "#FFCF72", "#C5CFD7", "#8CDBBD"
-LORE_ROLES = {TITLE: "H", VALUE: "V", PROSE: "D", HINT: "A"}
+LORE_ROLES = {TITLE: "H", VALUE: "V", PROSE: "D", HINT: "A", "#FF8078": "A"}
 
 
 def check_tooltip(slot, title, lore):
@@ -40,6 +40,8 @@ def check_tooltip(slot, title, lore):
         text = node["text"]
         color = node["color"].upper()
         role = LORE_ROLES.get(color)
+        if color == "#FF8078":
+            assert text in ("Click to Stop", "Click to Clear", "Clic para detener", "Clic para borrar"), text
         check(node, role == "H")
         if not text:
             assert color == "GRAY", (slot, node)
@@ -312,7 +314,7 @@ class Client:
             assert reader.var() == 4
             title = reader.tag()
             self.menu_title = title if isinstance(title, str) else title["text"]
-            assert self.menu_title in ("Anti-X-ray", "Ore Watch")
+            assert self.menu_title in ("Anti-X-Ray", "Ore Watch")
             self.open_count += 1
             self.slots = []
         elif packet in (18,19,21) and self.window is not None:

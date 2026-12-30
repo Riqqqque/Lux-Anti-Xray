@@ -1,21 +1,29 @@
 # Lux Anti-X-ray
 
-A server-side Minecraft project for studying how players change course while mining. Lux aims to help staff distinguish ordinary mining from repeated approaches to ore decoys.
+Lux helps staff review repeated approaches to disappearing ore decoys on Calcite. It pairs the server's mining history with private route playback. A review score never triggers punishment.
 
-> **Developer preview · 0.1.0**
-> The current plugin records a short mining trail in memory. Decoy detection runs only in the test suite. This build offers no live X-ray protection, alerts or enforcement. For ore concealment today, use [Calcite’s built-in anti-X-ray settings](https://github.com/ellipog/calcite/blob/39039facc6f4dc9e79e1ac3e01abc231efdebb88/docs/guide/configuration.md#anti-xray).
+## Lux 0.4.0
 
-[Full roadmap](ROADMAP.md) · [Build and test](#build-and-test) · [Private server setup](#private-server-setup) · [Detection design](design/API-and-detection.md) · [Contribute](CONTRIBUTING.md)
+Download [lux_antixray.calcite](https://github.com/Riqqqque/Lux-Anti-Xray/releases/download/v0.4.0/lux_antixray.calcite) and put it in the plugins folder of a stopped Calcite 1.0.2 server. Back up the world and plugin data before upgrading. Remove any older copy of Lux first. No client mod is required.
 
-## Where Lux is headed
+1. Set `hide-ores=true` and `hide-ores-decoys=veins` in `calcite.properties` and start the server.
+2. Run `/lux` as an operator to confirm ore hiding. In `/lux settings`, enable Detection and Staff Alerts if you want automatic review.
+3. Open `/lux menu` and select Suspicious Players. Choose a miner and an episode to see the route privately.
 
-The planned plugin will use Calcite’s realistic fake veins and cave raycasting to help staff investigate unusual mining routes. Lux will look for repeated approaches to disappearing decoys, account for ordinary mining methods and show the evidence behind each alert.
+Only direct Survival breaks contribute to scores. Cases expire and clear when the miner disconnects. Review the route before taking action.
 
-The [full roadmap](ROADMAP.md) covers suspicion profiles, private path replay, the administration menu, adaptive protection, performance testing and the server changes each feature needs. Normal world generation stays unchanged. Staff retain responsibility for moderation.
+[MIT license](LICENSE)
 
-## Lux 0.3.1 observer preview
 
-[Lux 0.3.1](observer/README.md) adds a staff menu, recent mining reports, decoy evidence, staff-only trail markers and a short strict raycasting control. It needs plugin API 1.9 and the mining calls that Calcite merged in [commit 9c4f9005f](https://github.com/ellipog/calcite/commit/9c4f9005f0433c1ca1e29c6cb4b992e9f32a3a8c) on December 21, 2026. Older nightlies will not load it. There is no packaged Lux release yet, so you build it from source. The rest of this page describes 0.1.0, which builds against stock Calcite.
+[Build and install the current plugin](observer/README.md#build-and-test) for Calcite API 1.26, Minecraft Java 26.4.1. Use `/lux` to check the server's protection and `/lux menu <player>` to inspect mining activity. Ore settings are read-only. Operators can enable automatic review, staff alerts and temporary stricter ray checks separately from `/lux settings`.
+
+- [Staff guide and permissions](observer/README.md)
+- [Roadmap and calibration goals](ROADMAP.md)
+- [Contributing](CONTRIBUTING.md)
+
+## Legacy 0.1.0 recorder
+
+The remaining instructions cover the original standalone trail recorder. Its manifest, SDK and commands differ from the staff review build.
 
 ## What the observer does
 
@@ -31,7 +39,7 @@ A miner can walk past a fake vein without ever seeing it. A server can also repl
 
 The [experimental detector](evidence.calx) uses simulated corrections. It looks for a turn toward a sparse decoy followed by sustained digging away after the correction. It requires three separate qualifying episodes within 6,000 ticks for a review signal. Uncertain attribution, mixed veins and missing history disqualify the observation. These thresholds need gameplay testing. A signal alone cannot establish cheating.
 
-The next integration requires a per-player record of the blocks Calcite actually sent. The [design notes](design/API-and-detection.md) cover that dependency, future investigation tools and the checks required before enabling alerts.
+The 0.4.0 build uses Calcite’s per-player journal for live evidence. The [design notes](design/API-and-detection.md) cover that dependency, future investigation tools and the checks required before enabling alerts.
 
 ## Build and test
 

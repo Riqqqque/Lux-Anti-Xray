@@ -1,5 +1,23 @@
 id = "lux_antixray"
 name = "Lux Anti-X-ray"
-version = "0.3.1"
-api_version = "1.9"
+version = "0.4.0"
+api_version = "1.26"
+protocol = [779]
 capabilities = ["commands", "events", "mining_observer", "visibility_control", "virtual", "persistence", "world_write"]
+
+[directory]
+summary = "Review suspicious Survival mining with fake ore evidence, private route replays and optional staff alerts. Lux never punishes players automatically."
+category = "protection"
+tags = ["anti-xray", "mining", "moderation", "survival"]
+license = "MIT"
+source = "https://github.com/Riqqqque/Lux-Anti-Xray"
+issues = "https://github.com/Riqqqque/Lux-Anti-Xray/issues"
+notes = "Adds a staff dashboard, optional detection and alerts, temporary strict ray checks and private replay of recent mining routes."
+description_file = "assets/description.md"
+commands = ["/lux", "/lux menu", "/lux settings", "/lux inspect", "/lux investigate"]
+
+[[directory.compatibility]]
+mc_version = "26.4.1"
+protocol = 779
+calcite_version = "1.0.2"
+players = "no_client_install"

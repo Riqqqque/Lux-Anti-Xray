@@ -1,8 +1,8 @@
 # Lux Anti-X-ray roadmap
 
-**Where things stand** · The [0.1.0 developer preview](README.md) records direct survival harvests. The [0.3.1 observer preview](observer/README.md) adds staff reports, a staff review menu, private trail markers and decoy evidence, and needs a Calcite build with plugin API 1.9. Live detection, alerts, suspicion profiles, adaptive protection and the full administration menu are planned. There is no production release or release date yet.
+**Current implementation** See the [0.4.0 guide](observer/README.md) for current source features, defaults and limitations. The sections below describe design goals. Server ore settings remain read-only. Human playtesting and performance calibration are still open.
 
-Lux will bring three parts of a mining investigation together. Calcite controls which blocks reach each player. Lux analyzes the route a miner took and the evidence available at the time. Staff decide whether a pattern warrants a closer look.
+Lux brings three parts of a mining investigation together. Calcite controls which blocks reach each player. Lux analyzes the route a miner took and the evidence available at the time. Staff decide whether a pattern warrants a closer look.
 
 [Protection](#1-protect-ores-with-calcite) · [Decoy detection](#2-detect-repeated-approaches-to-decoys) · [Mining patterns](#3-understand-how-the-player-mined) · [Profiles](#4-explain-each-review-signal) · [Investigation](#5-replay-a-mining-route) · [Admin menu](#6-manage-lux-in-game) · [Adaptive protection](#7-adjust-protection-within-server-limits) · [Testing](#8-measure-the-cost-and-check-for-mistakes)
 
@@ -10,21 +10,21 @@ Lux will bring three parts of a mining investigation together. Calcite controls 
 
 | Stage | What changes for the server | What has to work first |
 | --- | --- | --- |
-| Observer · available in source | Lux keeps a short mining trail for each active survival miner. | Builds against the [pinned SDK](README.md#build-and-test). Live server verification remains open. |
+| Observer · available in source | Lux keeps a short mining trail for each active survival miner. | Builds against the [pinned SDK](observer/README.md#build-and-test). Verified with automated Java clients. |
 | Evidence · preview | Connect direct harvests to the ore or terrain Calcite presented to that player. Start in observation mode with no staff alerts. | A compatible host and SDK, reliable history and a way to detect incomplete records. |
-| Detection · planned | Identify independent decoy approaches and unusual mining routes. Explain why a case qualifies or was discarded. | Compare simulated routes with real client captures and ordinary mining sessions. |
-| Investigation · planned | Staff get review alerts, suspicion profiles, event history and a private path replay. | Calibrated thresholds, restricted access, retention limits and reliable cleanup. |
-| Administration · planned | Operators configure protection, alerts, exemptions, language and monitoring in game. | Validated settings and clear reporting of which controls the host supports. |
-| Adaptive protection · planned | Apply temporary stronger protection to selected players without lowering the server minimum. | Safe profile changes, expiry, client refresh and performance checks with multiple players. |
+| Detection · opt-in preview | Identify independent decoy approaches and unusual mining routes. Explain why a case qualifies or was discarded. | Compare simulated routes with real client captures and ordinary mining sessions. |
+| Investigation · opt-in preview | Staff get review alerts, suspicion profiles, event history and a private path replay. | Calibrated thresholds, restricted access, retention limits and reliable cleanup. |
+| Administration · opt-in preview | Operators inspect protection and configure alerts, exemptions, language and monitoring in game. | Validated settings and clear reporting of which controls the host supports. |
+| Adaptive protection · opt-in preview | Apply temporary stronger protection to selected players without lowering the server minimum. | Safe profile changes, expiry, client refresh and performance checks with multiple players. |
 
 ## 1. Protect ores with Calcite
 
-Lux will build on [Calcite’s native concealment](https://github.com/ellipog/calcite/blob/39039facc6f4dc9e79e1ac3e01abc231efdebb88/docs/guide/configuration.md#anti-xray). These features belong to the server today. The planned Lux controls depend on the server exposing their effective values and supported changes.
+Lux will build on [Calcite’s native concealment](https://github.com/ellipog/calcite/blob/39039facc6f4dc9e79e1ac3e01abc231efdebb88/docs/guide/configuration.md#anti-xray). These features belong to the server today. Lux reads the effective settings. Server operators edit the properties file separately.
 
 | Protection | Planned operator control | Expected player experience |
 | --- | --- | --- |
 | Buried valuables | Show whether concealment is active and which additional block types are covered. | Enclosed valuables look like the surrounding terrain until exposed. |
-| Realistic decoys | Select sparse veins appropriate to the dimension and elevation. | Fake veins disappear as a legitimate miner approaches. Real world blocks and drops stay intact. |
+| Realistic decoys | Read the vein mode selected by the server operator. | Fake veins disappear as a legitimate miner approaches. Real world blocks and drops stay intact. |
 | Dense decoys | Recognize full coverage as a separate mode. | The extra noise can obscure resources. Dense decoys never count as targeted veins. |
 | Cave visibility | Show raycasting status and cost separately from buried ore protection. | Calcite can conceal eligible valuables on dark cave walls, using nearby sight lines and more distant cave connectivity. |
 
@@ -40,15 +40,17 @@ Imagine a player digging east, turning north toward a fake diamond vein, then ch
 4. **Follow the next cuts.** Look for a turn toward the target and continued mining away after enough time for a response. A pause, disconnect or abandoned session alone cannot qualify.
 5. **Group independent episodes.** Count a single approach once, even if several blocks change. Keep repeated corrections for the same operation, vein or nearby site from multiplying the score.
 
-### Current experiment
+### Scoring rules
 
-The [synthetic detector](evidence.calx) looks for three approaches within 6,000 ticks, about five minutes at 20 TPS. It requires three cuts toward a target, a correction four to six blocks away and three steps increasing the distance after a response allowance of at least ten ticks. Separate sites must be at least twelve blocks apart by Manhattan distance.
+The [live detector](observer/history.calx) keeps up to eight independent episodes. Each starts at 20 points. By default, review alerts start at 50 points and each episode loses five points per quarter of a 15-minute lifetime. Playback draws only confirmed cuts. A history gap ends the current route. A completed episode has its own evidence and can outlive a gap.
+
+The original [synthetic detector](evidence.calx) looks for three approaches within 6,000 ticks, about five minutes at 20 TPS. It requires three cuts toward a target, a correction four to six blocks away and three steps increasing the distance after a response allowance of at least ten ticks. Separate sites must be at least twelve blocks apart by Manhattan distance.
 
 These are test parameters. Real latency, mining speed and ordinary two-block-high tunnels may change them. The [test cases](tests/paths.calx) include straight routes, repeated groups, incomplete observations and expired evidence. The [integration contract](design/API-and-detection.md) lists the data needed from Calcite.
 
 ## 3. Understand how the player mined
 
-The second detector will examine longer mining patterns. It will count independent discoveries and compare them with the blocks the miner chose to break.
+Lux reports turns, reversals, returns to existing branches, and grouped diamond and ancient debris discoveries. These counts provide context only. Scoring a real-ore route would require stronger evidence for each of the following confounders.
 
 | Signal | Context Lux must check |
 | --- | --- |
@@ -62,7 +64,7 @@ A rich vein, a lucky tunnel or a high diamond count alone will never trigger a p
 
 ## 4. Explain each review signal
 
-Each planned profile will show a time-ordered list of qualifying episodes, the reasons behind each score change and a short route around the event. Scores will decay as evidence ages. Alerts will be grouped and rate-limited so that one incident cannot flood staff chat.
+Each profile shows a time-ordered list of qualifying episodes, the reasons behind each score change and a short route around the event. Scores will decay as evidence ages. Alerts will be grouped and rate-limited so that one incident cannot flood staff chat.
 
 | Proposed score | Staff experience |
 | --- | --- |
@@ -72,13 +74,13 @@ Each planned profile will show a time-ordered list of qualifying episodes, the r
 | 75–89 · High priority | Move the case up the investigation list. |
 | 90–100 · Critical | Send a high-priority alert with a direct route to the evidence. |
 
-The score sets review priority. It does not estimate the probability of cheating. The ranges are provisional. Staff will be able to inspect evidence and dismiss a false alert. Lux will never automatically ban a player.
+The ranges above are design targets. In 0.4.0, staff set their own alert threshold. The score sets review priority. It does not estimate the probability of cheating. The ranges are provisional. Staff can inspect evidence and dismiss a false alert. Lux will never automatically ban a player.
 
-The current trail is session-only. Longer case history will need explicit retention limits, expiry and a way for authorized staff to clear it. Keep only the evidence needed for review. Avoid collecting chat, full inventories, world seeds or copies of entire chunks.
+The current trail and expiring cases are session-only. Longer case history will need explicit retention limits, expiry and a way for authorized staff to clear it. Keep only the evidence needed for review. Avoid collecting chat, full inventories, world seeds or copies of entire chunks.
 
 ## 5. Replay a mining route
 
-An investigator will be able to open a case from an alert or a player profile, select an episode and trace the route in the world. The proposed command is `/lux investigate <player>`. It is unavailable in the preview.
+An investigator can open a case from an alert or a player profile, select an episode and trace the route in the world. The command is `/lux investigate <player>`. It is available in 0.4.0.
 
 | Marker | Meaning |
 | --- | --- |
@@ -92,7 +94,7 @@ The replay will pair colored markers with a numbered event list and text descrip
 
 ## 6. Manage Lux in game
 
-The planned `/lux` administration menu will use a tracked chest. Operators should be able to move between pages without reopening the inventory, see the current value before changing it and tell whether a change took effect.
+The `/lux menu` administration screen uses a tracked chest. Operators should be able to move between pages without reopening the inventory, see the current value before changing it and tell whether a change took effect.
 
 | Page | Controls and information |
 | --- | --- |
@@ -110,7 +112,7 @@ Settings will distinguish active, pending restart and unavailable values. Lux wi
 
 ## 7. Adjust protection within server limits
 
-Adaptive protection is planned as an optional policy. The server’s minimum protection always applies. Operators will decide which stronger profiles Lux may request and how long overrides can last.
+Adaptive Rays is optional. The tiers below describe future extensions. The server’s minimum protection always applies. Operators will decide which stronger profiles Lux may request and how long overrides can last.
 
 - **Baseline** uses the configured world protection.
 - **Watch** collects more evidence within a fixed budget.

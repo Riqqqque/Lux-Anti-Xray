@@ -1,4 +1,4 @@
-import history.{Snapshot, consume}
+import history.{Snapshot, consume, cases, score, update_cases}
 import std.nbt.{Tag}
 
 fn row(seq: i64, kind: String) -> LinkedMap<String, Tag> {
@@ -53,7 +53,7 @@ fn cleared(seq: i64, tick: i64, target: List<i32>, cause: List<i32>, group: i64,
     a.insert("kind", Tag.String("fake"))
     a.insert("state", Tag.Int(42))
     a.insert("packet", Tag.Long(2))
-    a.insert("chunk_packet", Tag.Long(2))
+    if edit != 10 { a.insert("chunk_packet", Tag.Long(2)) }
     a.insert("tick", Tag.Long(50))
     a.insert("source", Tag.String("chunk"))
     a.insert("group", Tag.Long(group))
@@ -63,7 +63,7 @@ fn cleared(seq: i64, tick: i64, target: List<i32>, cause: List<i32>, group: i64,
     b.insert("kind", Tag.String("real"))
     b.insert("state", Tag.Int(77))
     b.insert("packet", Tag.Long(100 + seq))
-    b.insert("chunk_packet", Tag.Long(if edit == 5 { 3 } else { 2 }))
+    if edit != 10 { b.insert("chunk_packet", Tag.Long(if edit == 5 { 3 } else { 2 })) }
     b.insert("tick", Tag.Long(tick))
     b.insert("source", Tag.String("single"))
     var m = row(seq, "update")
@@ -83,24 +83,28 @@ fn cleared(seq: i64, tick: i64, target: List<i32>, cause: List<i32>, group: i64,
 }
 
 // Cross, turn toward a fake at x 20, lose it at x 15, then mine away.
-fn hunt(edit: i32 = 0) -> Snapshot {
+fn hunt(edit: i32 = 0, offset: i32 = 0, group: i64 = 3, base: i64 = 0) -> Snapshot {
     let steps: List<(i32, i32)> = [(12, 0), (12, 1), (12, 2), (13, 2), (14, 2), (15, 2), (15, 3), (15, 4), (15, 5)]
     var s = Snapshot()
-    var seq = 0i64
+    var seq = base
     for i in 0..steps.len() {
         let (x, z) = steps[i]
-        let tick = 100 + i64.wrap(i) * 5 + (if i > 5 { 10i64 } else { 0i64 })
+        let tick = base + 100 + i64.wrap(i) * 5 + (if i > 5 { 10i64 } else { 0i64 })
         seq += 1
         var m = row(seq, "mined")
         m.insert("tick", Tag.Long(tick))
-        m.insert("pos", Tag.IntArray([x, -48, z]))
+        m.insert("pos", Tag.IntArray([x + offset, -48, z]))
         m.insert("gamemode", Tag.Int(0))
         m.insert("secondary", Tag.Byte(0))
+        if edit == 11 and i == 5 {
+            m.insert("op", Tag.Long(5678))
+            m.insert("origin", Tag.Long(5678))
+        }
         assert(consume(mut s, Tag.Compound(m), 100, 3, 7))
         if i == 5 {
             seq += 1
-            let from: List<i32> = if edit == 6 { [15, -48, 1] } else { [15, -48, 2] }
-            assert(consume(mut s, cleared(seq, tick + 1, [20, -48, 2], from, 3, edit), 100, 3, 7))
+            let from: List<i32> = if edit == 6 { [15, -48, 1] } else { [15 + offset, -48, 2] }
+            assert(consume(mut s, cleared(seq, tick + 1, [20 + offset, -48, 2], from, group, edit), 100, 3, 7))
             if edit == 7 {
                 seq += 1
                 assert(consume(mut s, cleared(seq, tick + 1, [15, -48, 7], from, 4), 100, 3, 7))
@@ -114,6 +118,87 @@ fn hunt(edit: i32 = 0) -> Snapshot {
         }
     }
     return s
+}
+
+fn profile() {
+    var rows = List<i64>()
+    let first = hunt()
+    assert(first.episodes.len() == 1 and first.turns == 2 and first.reversals == 0)
+    assert(update_cases(mut rows, first, 150, 6000, first.seq) == 0)
+    assert(update_cases(mut rows, first, 150, 6000) == 1)
+    assert(update_cases(mut rows, first, 150, 6000) == 0)
+    let read = cases(rows, 150, 6000)
+    assert(read.len() == 1 and read[0].route.len() == 9 and read[0].seq == 10)
+    assert(read[0].route[2].state == 2 and read[0].route[5].state == 3)
+    assert(read[0].route[5].x == 15 and read[0].tick == 126)
+    assert(score(rows, 150, 6000) == 20)
+    assert(score(rows, 1626, 6000) == 15)
+    assert(score(rows, 3126, 6000) == 10)
+    assert(score(rows, 4626, 6000) == 5)
+    assert(score(rows, 6126, 6000) == 0 and cases(rows, 100, 6000).is_empty())
+    assert(score(rows, 150, 0) == 0)
+    assert(update_cases(mut rows, hunt(0, 40, 3, 20), 200, 6000) == 0)
+    assert(update_cases(mut rows, hunt(0, 11, 4, 20), 200, 6000) == 0)
+    for i in 1..10 {
+        let sample = hunt(0, 12 * i, 3 + i64(i), 100 * i64(i))
+        assert(sample.partial and update_cases(mut rows, sample, 150 + 100 * i64(i), 6000) == 1)
+        assert(score(rows, 150 + 100 * i64(i), 6000) == ((1 + i64(i)) * 20).min(100))
+    }
+    let kept = cases(rows, 1050, 6000)
+    assert(kept.len() == 8 and kept[0].group == 5 and kept[7].group == 12)
+    assert(cases(rows[..(rows.len() - 1)].copy(), 1050, 6000).is_empty())
+    assert(update_cases(mut rows, Snapshot(), 8000, 6000) == 0 and rows.is_empty())
+}
+
+fn continuity() {
+    var rows = List<i64>()
+    let first = hunt()
+    assert(update_cases(mut rows, first, 150, 6000) == 1)
+    let next = hunt(0, 20, 4, first.seq)
+    assert(update_cases(mut rows, next, 160, 6000, first.seq) == 1)
+    assert(cases(rows, 160, 6000).len() == 2)
+    // Re-reading the same rolling window preserves history. Missing even
+    // one unexamined row starts a new segment.
+    assert(update_cases(mut rows, next, 160, 6000, next.seq) == 0)
+    assert(cases(rows, 160, 6000).len() == 2)
+    let gap = hunt(0, 40, 5, next.seq + 1)
+    assert(update_cases(mut rows, gap, 180, 6000, next.seq) == 1)
+    assert(cases(rows, 180, 6000).len() == 3)
+    var reset = Snapshot()
+    assert(consume(mut reset, Tag.Compound(row(gap.seq + 1, "invalidated"))))
+    assert(update_cases(mut rows, reset, 180, 6000, gap.seq) == 0 and score(rows, 180, 6000) == 60)
+    assert(update_cases(mut rows, Snapshot(), 180, 6000, reset.seq) == 0 and rows.is_empty())
+    assert(update_cases(mut rows, first, 180, 6000, 0, 180) == 0)
+    assert(hunt(10).episodes.is_empty())
+    assert(update_cases(mut rows, hunt(11), 150, 6000) == 1)
+    assert(update_cases(mut rows, hunt(11, 30, 8, 10), 160, 6000, 10) == 0)
+    assert(update_cases(mut rows, Snapshot(), 160, 6000) == 0 and score(rows, 160, 6000) == 20)
+    var ordinary = Snapshot()
+    for x in [0, 1, 2, 1, 0] {
+        let sample = timed(ordinary.seq + 1, ordinary.tick + 1, x, 0)
+        assert(consume(mut ordinary, sample))
+    }
+    assert(ordinary.reversals == 1 and ordinary.branches > 0 and ordinary.episodes.is_empty())
+}
+
+fn ore_context() {
+    var s = Snapshot { ores: [77u32] }
+    let Tag.Compound(update_row) = cleared(1, 100, [4, -48, 0], [3, -48, 0], 3) else panic("missing update")
+    let Tag.Compound(old) = update_row.find("prior") else panic("missing prior")
+    var corrected = update_row.copy()
+    var concealed = old.copy()
+    concealed.insert("kind", Tag.String("concealed"))
+    corrected.insert("prior", Tag.Compound(concealed))
+    assert(consume(mut s, Tag.Compound(corrected), 100, 3, 7))
+    for x in [4, 5, 15] {
+        var m = row(s.seq + 1, "mined")
+        m.insert("pos", Tag.IntArray([x, -48, 0]))
+        m.insert("gamemode", Tag.Int(0))
+        m.insert("secondary", Tag.Byte(0))
+        m.insert("current", update_row["current"].copy())
+        assert(consume(mut s, Tag.Compound(m), 100, 3, 7))
+    }
+    assert(s.discoveries == 1 and s.exposed == 1 and s.path[0].state == 4 and s.episodes.is_empty())
 }
 
 fn attribution() {
@@ -154,6 +239,9 @@ fn missing_images() {
 fn main() {
     attribution()
     missing_images()
+    profile()
+    continuity()
+    ore_context()
     var trail = Snapshot()
     assert(consume(mut trail, timed(1, 10, 0, 0), 20, 2))
     assert(consume(mut trail, timed(2, 30, 1, 1), 20, 2) and trail.path.len() == 2)
@@ -190,5 +278,5 @@ fn main() {
     bad.insert("op", Tag.Long(1234))
     bad.insert("origin", Tag.Long(1233))
     assert(not consume(mut s, Tag.Compound(bad)))
-    println("PASS: 128 visibility combinations, bounded history, mixed actions, gaps, one linked pattern and nine rejected causes")
+    println("PASS: 128 visibility combinations, attributed patterns, ore context, rolling windows, case deduplication, score decay and expiry")
 }
